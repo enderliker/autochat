@@ -13,6 +13,8 @@ extraResources:
       - '**/*.png'
 extraFiles:
   - README.md
+  - LICENSE
+  - LICENSE-APACHE
 linux:
   target:
     - AppImage

@@ -2,6 +2,7 @@
   "name": "autochat",
   "version": "0.3.0",
   "description": "Desktop chat with an AI persona",
+  "license": "MIT OR Apache-2.0",
   "author": "AutoChat <autochat@users.noreply.github.com>",
   "desktopName": "autochat.desktop",
   "homepage": "file:///opt/AutoChat/README.md",

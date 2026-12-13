@@ -1,6 +1,21 @@
-# AutoChat
+# <img src="resources/icon.png" alt="" width="36" valign="middle"> AutoChat
 
-AutoChat is a desktop chat with a fictional AI persona. It can start a conversation, follow up on something you mentioned, and keep running in the tray when you close the window. The interface defaults to English; choose **Español** during setup or in **Settings → Language**. Changing the interface language does not translate your chat history. Replies normally match the language you write in.
+**A Windows and Linux chat app with a fictional AI persona that can remember what you tell it and pick up the conversation later.**
+
+[Download AutoChat](https://github.com/enderliker/autochat/releases/latest) · [Connect a provider](#set-up-a-provider) · [Build from source](#develop-and-package)
+
+![AutoChat desktop window with a sample conversation and navigation for Chat, Relationship, and Settings](docs/images/desktop.png)
+
+## Highlights
+
+- **Use your own provider:** connect Anthropic Messages, OpenAI Chat Completions, OpenAI Responses, or a compatible HTTPS gateway. Search discovered models as you type.
+- **Decide what stays in memory:** see the message behind a memory, edit or delete it, or mark a topic to avoid. Close follow-up threads whenever you like.
+- **Keep the chat on your terms:** pause messages or mute notifications. AutoChat can stay in the tray when its window closes, and your history is stored on this device.
+- **English and Spanish:** switch the interface in **Settings → Language** without changing your history. Replies normally match the language you write in.
+
+## Download
+
+Get the latest build from [GitHub Releases](https://github.com/enderliker/autochat/releases/latest). On **Windows x64**, run the `AutoChat-Setup-*-x64.exe` installer. On **Linux x64**, use the AppImage or install the `.deb` on a compatible distribution. After downloading an AppImage, run `chmod +x AutoChat-*.AppImage` before opening it. Releases include `SHA256SUMS` for verifying the downloads.
 
 ## Set up a provider
 
@@ -47,4 +62,8 @@ Tests use fixtures and a loopback HTTP server, not paid API requests. Only devel
 
 ## Release process
 
-GitHub Actions checks commits to `main` and pull requests on Linux and Windows. To release, update `package.json` and `package-lock.json` together, then push a matching `vMAJOR.MINOR.PATCH` tag from the release commit. The tag workflow reruns tests, builds a native Windows x64 NSIS installer plus Linux x64 AppImage and `.deb`, and publishes them with `SHA256SUMS` only after both builds succeed. Releases follow the repository's access settings. For the AppImage, make it executable after downloading (`chmod +x AutoChat-*.AppImage`).
+GitHub Actions checks commits to `main` and pull requests on Linux and Windows. To release, update `package.json` and `package-lock.json` together, then push a matching `vMAJOR.MINOR.PATCH` tag from the release commit. The tag workflow reruns tests, builds a native Windows x64 NSIS installer plus Linux x64 AppImage and `.deb`, and publishes them with `SHA256SUMS` only after both builds succeed. Releases follow the repository's access settings.
+
+## Contributing and License
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for local development and issue reporting. AutoChat is available under either the [MIT License](LICENSE) or the [Apache License, Version 2.0](LICENSE-APACHE), at your option. Third-party dependencies retain their own licenses.
