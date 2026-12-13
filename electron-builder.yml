@@ -1,0 +1,24 @@
+appId: ai.autochat.desktop
+productName: AutoChat
+directories:
+  output: dist
+files:
+  - out/**
+  - package.json
+npmRebuild: false
+extraResources:
+  - from: resources
+    to: icons
+    filter:
+      - '**/*.png'
+extraFiles:
+  - README.md
+linux:
+  target:
+    - AppImage
+    - deb
+  category: Network
+  icon: resources/icon.png
+  syncDesktopName: true
+  maintainer: AutoChat <autochat@users.noreply.github.com>
+  synopsis: Conversación de escritorio con una persona simulada

@@ -1,0 +1,193 @@
+import { randomBytes } from 'node:crypto'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { DAY, DEFAULT_MODEL, TOKEN_HARBOR, type BlockedTopic, type Memory, type MemoryItem, type Message, type Pending, type Preferences, type ProviderId, type Relationship } from '../shared/types'
+import { newRelationship } from './relationship'
+import { finishThread, type PendingThread } from './threads'
+
+export type SavedSecret = { mode: 'encrypted' | 'local'; data: string }
+export type Credential = SavedSecret & { baseUrl: string }
+export type StoredSettings = Preferences & { schemaVersion: 2; credentials: Partial<Record<ProviderId, Credential>> }
+export type State = {
+  schemaVersion: 2
+  timestamp: number
+  relationAt: number
+  seed: number
+  paused: boolean
+  contactOnHold: boolean
+  muteUntil: number | null
+  nextImpulseAt: number | null
+  followupAt: number | null
+  withdrawalAt: number | null
+  lastInitiativeAt: number
+  lastBlockedReplyAt: number
+  lastApologyAttemptAt: number
+  lastUserAt: number
+  unreadInitiatives: number
+  greetingPending: boolean
+  energy: number
+  engagement: number
+  relationship: Relationship
+  memory: Memory
+  blockedTopics: BlockedTopic[]
+  threads: PendingThread[]
+  pending: Pending | null
+  pendingIds: string[]
+}
+
+export const defaults: StoredSettings = {
+  schemaVersion: 2, name: 'Vera', gender: 'ella', character: 'Curiosa, tranquila y un poco irónica',
+  provider: 'anthropic', baseUrl: TOKEN_HARBOR, model: DEFAULT_MODEL, credentials: {}, pace: 5, emotion: 'realistic', notifications: true, sound: true,
+  autostart: false, startMinimized: false, closeToTray: true, onboarded: false,
+}
+
+export const newState = (): State => ({
+  schemaVersion: 2, timestamp: 0, relationAt: 0, seed: randomBytes(4).readUInt32LE(), paused: false, contactOnHold: false, muteUntil: null,
+  nextImpulseAt: null, followupAt: null, withdrawalAt: null, lastInitiativeAt: 0, lastBlockedReplyAt: 0,
+  lastApologyAttemptAt: 0, lastUserAt: 0, unreadInitiatives: 0, greetingPending: true, energy: 0.5,
+  engagement: 0.5, relationship: newRelationship(), memory: { facts: [], episodes: [] }, blockedTopics: [], threads: [], pending: null, pendingIds: [],
+})
+
+type JournalEntry = Message | { id: string; readAt: number }
+
+type LegacySettings = Partial<Omit<StoredSettings, 'schemaVersion'>> & { schemaVersion: 1; secret?: SavedSecret }
+type LegacyMemoryItem = Omit<MemoryItem, 'sourceMessageId' | 'confidence' | 'status'> & { source: string }
+type LegacyState = Omit<State, 'schemaVersion' | 'memory' | 'blockedTopics' | 'threads'> & {
+  schemaVersion: 1; memory: { facts: LegacyMemoryItem[]; episodes: LegacyMemoryItem[] }
+}
+
+function loadVersioned<T extends { schemaVersion: 2 }, Legacy extends { schemaVersion: 1 }>(path: string, fallback: T, migrate: (value: Legacy) => T): { value: T; migrated: boolean } {
+  if (!existsSync(path)) return { value: fallback, migrated: false }
+  const value = JSON.parse(readFileSync(path, 'utf8')) as T | Legacy
+  if (value?.schemaVersion === 2) return { value: { ...fallback, ...value }, migrated: false }
+  if (value?.schemaVersion === 1) return { value: migrate(value), migrated: true }
+  throw new Error('Versión de datos no compatible')
+}
+
+export function atomicWrite(path: string, text: string): void {
+  const tmp = `${path}.${randomBytes(6).toString('hex')}.tmp`
+  writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' })
+  try { renameSync(tmp, path) } finally { rmSync(tmp, { force: true }) }
+}
+
+export interface ConversationStore {
+  settings: StoredSettings
+  state: State
+  messages: Message[]
+  saveState(): void
+  append(message: Message): void
+  markRead(ids: string[], now: number): void
+}
+
+export class Store implements ConversationStore {
+  settings: StoredSettings
+  state: State
+  messages: Message[] = []
+  private index = new Map<string, Message>()
+  private journal: string
+  private logDir: string
+
+  constructor(private readonly root: string) {
+    mkdirSync(root, { recursive: true, mode: 0o700 })
+    this.journal = join(root, 'messages.jsonl')
+    this.logDir = join(root, 'logs')
+    const settings = loadVersioned(join(root, 'settings.json'), { ...defaults, credentials: {} }, (previous: LegacySettings): StoredSettings => {
+      const { secret, ...fields } = previous
+      return { ...defaults, ...fields, schemaVersion: 2, provider: 'anthropic', baseUrl: TOKEN_HARBOR,
+        credentials: secret ? { anthropic: { ...secret, baseUrl: TOKEN_HARBOR } } : {} }
+    })
+    const initialState = newState()
+    const state = loadVersioned(join(root, 'state.json'), initialState, (previous: LegacyState): State => {
+      const migrateItem = ({ source, ...item }: LegacyMemoryItem): MemoryItem => ({ ...item, sourceMessageId: source, confidence: null, status: 'active' })
+      return { ...initialState, ...previous, schemaVersion: 2,
+        memory: { facts: previous.memory.facts.map(migrateItem), episodes: previous.memory.episodes.map(migrateItem) } }
+    })
+    this.settings = settings.value
+    this.state = state.value
+    this.loadHistory()
+    if (settings.migrated) this.saveSettings(this.settings)
+    if (state.migrated) this.saveState()
+  }
+
+  private loadHistory(): void {
+    if (!existsSync(this.journal)) return
+    const text = readFileSync(this.journal, 'utf8')
+    const lines = text.split('\n')
+    let repaired = false
+    for (const [index, line] of lines.entries()) {
+      if (!line.trim()) continue
+      try { this.replay(JSON.parse(line) as JournalEntry) } catch {
+        if (index !== lines.length - 1) throw new Error('Historial local dañado')
+        atomicWrite(this.journal, lines.slice(0, -1).map(entry => `${entry}\n`).join(''))
+        repaired = true
+      }
+    }
+    if (!repaired && lines.at(-1)?.trim()) this.write('\n')
+    const latestThreads = new Map(this.messages.filter(message => message.threadId).map(message => [message.threadId, message]))
+    for (const thread of this.state.threads) {
+      if (thread.status !== 'open') continue
+      const delivered = latestThreads.get(thread.id)
+      if (delivered?.kind === 'thread-followup') finishThread(thread)
+      else if (delivered?.kind === 'thread' && thread.askedAt === undefined) {
+        thread.askedAt = delivered.ts
+        thread.dueAt = delivered.ts + DAY
+        this.state.lastInitiativeAt = Math.max(this.state.lastInitiativeAt, delivered.ts)
+      }
+    }
+    const lastUser = this.messages.findLast(message => message.role === 'user')
+    const deliveredTo = this.messages.findLast(message => Boolean(message.replyTo))?.replyTo
+    const remainingMessages = this.messages.slice(this.messages.findIndex(message => message.id === deliveredTo) + 1)
+    const remainingIds = new Set(remainingMessages.map(message => message.id))
+    const untracked = remainingMessages.filter(message => message.role === 'user' && !message.readAt && !this.state.pendingIds.includes(message.id) && message.ts >= this.state.timestamp)
+    const remaining = this.state.pendingIds.filter(id => remainingIds.has(id))
+    this.state.pendingIds = [...remaining, ...untracked.map(message => message.id)]
+    if (this.state.pendingIds.length === 0) this.state.pending = null
+    else if (!this.state.pending || untracked.length) this.state.pending = { dueAt: lastUser?.ts ?? 0, attempts: 0, firstFailureAt: null, failed: false }
+  }
+
+  private replay(entry: JournalEntry): void {
+    if ('role' in entry) {
+      this.messages.push(entry)
+      this.index.set(entry.id, entry)
+    } else {
+      const message = this.index.get(entry.id)
+      if (message) message.readAt = entry.readAt
+    }
+  }
+
+  private write(text: string): void { appendFileSync(this.journal, text, { mode: 0o600 }) }
+
+  saveState(): void { atomicWrite(join(this.root, 'state.json'), JSON.stringify(this.state)) }
+
+  saveSettings(settings: StoredSettings): void {
+    atomicWrite(join(this.root, 'settings.json'), JSON.stringify(settings))
+    this.settings = settings
+  }
+
+  append(message: Message): void {
+    this.write(`${JSON.stringify(message)}\n`)
+    this.replay(message)
+  }
+
+  markRead(ids: string[], now: number): void {
+    const receipts = ids.filter(id => this.index.has(id) && !this.index.get(id)?.readAt).map(id => ({ id, readAt: now }))
+    if (!receipts.length) return
+    this.write(receipts.map(item => `${JSON.stringify(item)}\n`).join(''))
+    receipts.forEach(receipt => this.replay(receipt))
+  }
+
+  log(operation: 'generate' | 'test' | 'runtime' | 'notification', status: string, tokens?: { input: number; output: number }): void {
+    mkdirSync(this.logDir, { recursive: true, mode: 0o700 })
+    appendFileSync(join(this.logDir, 'main.log'), `${JSON.stringify({ ts: new Date().toISOString(), operation, status, tokens })}\n`, { mode: 0o600 })
+  }
+
+  clear(): void {
+    rmSync(this.journal, { force: true })
+    rmSync(this.logDir, { recursive: true, force: true })
+    this.messages = []
+    this.index.clear()
+    this.state = newState()
+    this.saveState()
+    this.saveSettings({ ...defaults })
+  }
+}

@@ -1,0 +1,27 @@
+import { useEffect, useRef, type ReactNode } from 'react'
+
+export function monogram(name: string): string { return [...name.trim()][0]?.toLocaleUpperCase('es') ?? '?' }
+
+export function Postmark({ name }: { name: string }) {
+  return <div className="postmark" aria-hidden="true">
+    <svg viewBox="0 0 258 130" fill="none" role="presentation">
+      <path d="M9 57c22-12 45 13 68 1s45 13 68 1m-136 12c22-12 45 13 68 1s45 13 68 1m-136 12c22-12 45 13 68 1s45 13 68 1" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="185" cy="65" r="55" stroke="currentColor" strokeWidth="1.25" />
+      <circle cx="185" cy="65" r="47" stroke="currentColor" strokeWidth=".8" strokeDasharray="2 3" />
+      <path d="M184 23v12m-6-6h12m-6 67v12m-6-6h12m-51-37h10m70 0h10" stroke="currentColor" strokeLinecap="round" />
+    </svg>
+    <span>{monogram(name)}</span>
+  </div>
+}
+
+export function Confirm({ title, children, label, cancel, confirm }: { title: string; children: ReactNode; label: string; cancel(): void; confirm(): void }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => { ref.current?.showModal() }, [])
+  return <dialog ref={ref} className="confirm" aria-labelledby="confirm-title" onCancel={event => { event.preventDefault(); cancel() }}>
+    <h2 id="confirm-title">{title}</h2><div>{children}</div>
+    <div className="confirm-actions"><button className="secondary" onClick={cancel} autoFocus>Cancelar</button><button className="primary" onClick={confirm}>{label}</button></div>
+  </dialog>
+}
+
+export const formatTime = (timestamp: number) => new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' }).format(timestamp)
+export const formatDay = (timestamp: number) => new Intl.DateTimeFormat('es', { weekday: 'long', day: 'numeric', month: 'long' }).format(timestamp)
