@@ -1,7 +1,7 @@
 {
   "name": "autochat",
-  "version": "0.2.0",
-  "description": "Conversación de escritorio con una persona simulada",
+  "version": "0.3.0",
+  "description": "Desktop chat with an AI persona",
   "author": "AutoChat <autochat@users.noreply.github.com>",
   "desktopName": "autochat.desktop",
   "homepage": "file:///opt/AutoChat/README.md",
@@ -12,7 +12,9 @@
     "dev": "electron-vite dev",
     "start": "electron-vite preview",
     "build": "tsc --noEmit && electron-vite build",
-    "dist": "npm run build && electron-builder --linux",
+    "dist": "npm run build && electron-builder --linux --publish never",
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "dist:win:zip": "npm run build && electron-builder --win zip --x64 --publish never",
     "test": "vitest run",
     "simulate": "tsx scripts/simulate.ts"
   },

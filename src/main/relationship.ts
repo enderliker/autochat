@@ -25,7 +25,7 @@ export function signals(text: string) {
   const apology = !hostile && /\b(?:perdon(?:a|ame)?|lo siento|me pase|disculpa(?:me)?|i(?:'m| am) sorry|my apologies)\b/u.test(plain)
     && !/\b(?:no (?:te pido |lo siento|me disculpo)|not sorry|perdon (?:pero|si)|lo siento si)\b/u.test(plain)
   const thanks = /\b(?:gracias|thank you|thanks|te agradezco)\b/u.test(plain)
-  const terse = /^(?:ok(?:ay)?|dejame(?: en paz)?|whatever)[.! ]*$/u.test(plain)
+  const terse = /^(?:k|ok(?:ay)?|sure|yep|yeah|si|vale|dale|listo|dejame(?: en paz)?|whatever)[.! ]*$/u.test(plain)
   const shouting = plain.length > 12 && /[A-ZÁÉÍÓÚÑ]/u.test(text) && text === text.toUpperCase()
   const honest = !hostile && !terse && !shouting && (apology || plain.trim().split(/\s+/).length >= 3)
   return { hostile, apology, thanks, terse, shouting, honest }
@@ -40,13 +40,13 @@ export function applyUser(relation: Relationship, text: string, mode: EmotionalM
   if (local.hostile || (sentiment === 'hostile' && !local.apology)) {
     if (strength > 0) {
       event(relation, 'hostile', now)
-      relation.grievances.push({ id: randomUUID(), ts: now, summary: 'Un intercambio hostil', intensity: local.hostile ? 0.15 : 0.08, resolved: false })
+      relation.grievances.push({ id: randomUUID(), ts: now, summary: 'direct_hostility', intensity: local.hostile ? 0.15 : 0.08, resolved: false })
       relation.grievances = relation.grievances.slice(-40)
     }
   }
   relation.affection = clamp(relation.affection + strength * clamp((delta?.affection ?? 0) + (local.hostile ? -0.09 : local.thanks ? 0.045 : 0), -0.1, 0.1))
   relation.trust = clamp(relation.trust + strength * clamp((delta?.trust ?? 0) + (local.hostile ? -0.07 : local.thanks ? 0.03 : 0), -0.1, 0.1))
-  relation.hurt = clamp(relation.hurt + strength * clamp((delta?.hurt ?? 0) + (local.hostile ? 0.15 : local.shouting || local.terse ? 0.025 : 0), -0.1, 0.15))
+  relation.hurt = clamp(relation.hurt + strength * clamp((delta?.hurt ?? 0) + (local.hostile ? 0.15 : 0), -0.1, 0.15))
   relation.mood = clamp(relation.mood * 0.72 + (local.hostile ? -0.22 : local.thanks ? 0.12 : 0), -1, 1)
   checkBlock(relation, mode, now)
 }
@@ -54,9 +54,10 @@ export function applyUser(relation: Relationship, text: string, mode: EmotionalM
 export function applyAssessment(relation: Relationship, text: string, mode: EmotionalMode, now: number, sentiment?: Sentiment, delta?: Delta): void {
   if (mode === 'off') return
   const local = signals(text)
+  if (local.terse && !local.hostile) return
   const strength = mode === 'soft' ? 0.5 : 1
   const base = { affection: local.hostile ? -0.09 : local.thanks ? 0.045 : 0, trust: local.hostile ? -0.07 : local.thanks ? 0.03 : 0,
-    hurt: local.hostile ? 0.15 : local.shouting || local.terse ? 0.025 : 0 }
+    hurt: local.hostile ? 0.15 : 0 }
   for (const key of ['affection', 'trust', 'hurt'] as const) {
     const limit = key === 'hurt' ? 0.15 : 0.1
     const inferred = key === 'hurt' && sentiment === 'hostile' && !local.apology && !local.hostile ? 0.08 : 0
@@ -64,7 +65,7 @@ export function applyAssessment(relation: Relationship, text: string, mode: Emot
   }
   if (!local.hostile && !local.apology && sentiment === 'hostile') {
     event(relation, 'hostile', now)
-    relation.grievances.push({ id: randomUUID(), ts: now, summary: 'Un intercambio que sonó hostil', intensity: 0.08, resolved: false })
+    relation.grievances.push({ id: randomUUID(), ts: now, summary: 'perceived_hostility', intensity: 0.08, resolved: false })
     relation.grievances = relation.grievances.slice(-40)
   }
   checkBlock(relation, mode, now)
@@ -73,9 +74,8 @@ export function applyAssessment(relation: Relationship, text: string, mode: Emot
 export function checkBlock(relation: Relationship, mode: EmotionalMode, now: number): void {
   if (mode !== 'realistic' || relation.block.active) return
   const hostile = relation.grievances.filter(entry => !entry.resolved && now - entry.ts <= 7 * DAY).length
-  const silence = relation.seenUnanswered.filter(entry => entry.recorded && entry.exchangeId.startsWith('initiative:')).length >= 3
-  if ((hostile >= 2 && relation.hurt > 0.8) || silence) {
-    relation.block = { active: true, since: now, reason: silence ? 'Varios mensajes vistos sin respuesta' : 'Hostilidad repetida' }
+  if (hostile >= 2 && relation.hurt > 0.8) {
+    relation.block = { active: true, since: now, reason: 'repeated_hostility' }
     event(relation, 'blocked', now)
   }
 }

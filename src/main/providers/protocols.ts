@@ -26,7 +26,7 @@ export const protocols: Record<ProviderId, Protocol> = {
   anthropic: {
     resource: 'messages', headers: key => ({ 'x-api-key': key, 'anthropic-version': '2023-06-01' }),
     body: (model, system, turns, limit) => ({ model, system, max_tokens: limit, messages: turns[0]?.role === 'assistant'
-      ? [{ role: 'user', content: '(Inicio del historial disponible)' }, ...turns] : turns }),
+      ? [{ role: 'user', content: '(Beginning of available chat history)' }, ...turns] : turns }),
     read: response => ({ text: textParts(response?.content, 'text'),
       tokens: { input: count(response?.usage?.input_tokens), output: count(response?.usage?.output_tokens) } }),
   },

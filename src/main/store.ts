@@ -1,11 +1,14 @@
 import { randomBytes } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DAY, DEFAULT_MODEL, TOKEN_HARBOR, type BlockedTopic, type Memory, type MemoryItem, type Message, type Pending, type Preferences, type ProviderId, type Relationship } from '../shared/types'
+import { languageOf } from '../shared/i18n'
+import { isModelId } from '../shared/providerUrl'
+import { DAY, DEFAULT_CHARACTER, PROVIDERS, type BlockedTopic, type Memory, type MemoryItem, type Message, type Pending, type Preferences, type ProviderId, type Relationship } from '../shared/types'
+import { isProvider, normalizeBaseUrl } from './providers/config'
 import { newRelationship } from './relationship'
 import { finishThread, type PendingThread } from './threads'
 
-export type SavedSecret = { mode: 'encrypted' | 'local'; data: string }
+export type SavedSecret = { mode: 'encrypted'; data: string }
 export type Credential = SavedSecret & { baseUrl: string }
 export type StoredSettings = Preferences & { schemaVersion: 2; credentials: Partial<Record<ProviderId, Credential>> }
 export type State = {
@@ -36,8 +39,8 @@ export type State = {
 }
 
 export const defaults: StoredSettings = {
-  schemaVersion: 2, name: 'Vera', gender: 'ella', character: 'Curiosa, tranquila y un poco irónica',
-  provider: 'anthropic', baseUrl: TOKEN_HARBOR, model: DEFAULT_MODEL, credentials: {}, pace: 5, emotion: 'realistic', notifications: true, sound: true,
+  schemaVersion: 2, language: 'en', name: 'Vera', gender: 'ella', character: DEFAULT_CHARACTER,
+  provider: 'anthropic', baseUrl: PROVIDERS.anthropic.baseUrl, model: '', credentials: {}, pace: 4, emotion: 'soft', notifications: true, sound: true,
   autostart: false, startMinimized: false, closeToTray: true, onboarded: false,
 }
 
@@ -50,7 +53,7 @@ export const newState = (): State => ({
 
 type JournalEntry = Message | { id: string; readAt: number }
 
-type LegacySettings = Partial<Omit<StoredSettings, 'schemaVersion'>> & { schemaVersion: 1; secret?: SavedSecret }
+type LegacySettings = Partial<Omit<StoredSettings, 'schemaVersion'>> & { schemaVersion: 1; secret?: unknown }
 type LegacyMemoryItem = Omit<MemoryItem, 'sourceMessageId' | 'confidence' | 'status'> & { source: string }
 type LegacyState = Omit<State, 'schemaVersion' | 'memory' | 'blockedTopics' | 'threads'> & {
   schemaVersion: 1; memory: { facts: LegacyMemoryItem[]; episodes: LegacyMemoryItem[] }
@@ -61,7 +64,25 @@ function loadVersioned<T extends { schemaVersion: 2 }, Legacy extends { schemaVe
   const value = JSON.parse(readFileSync(path, 'utf8')) as T | Legacy
   if (value?.schemaVersion === 2) return { value: { ...fallback, ...value }, migrated: false }
   if (value?.schemaVersion === 1) return { value: migrate(value), migrated: true }
-  throw new Error('Versión de datos no compatible')
+  throw new Error('Unsupported data version')
+}
+
+function supportedSettings(settings: StoredSettings, development: boolean): StoredSettings {
+  const provider = isProvider(settings.provider) ? settings.provider : defaults.provider
+  const credentials: StoredSettings['credentials'] = {}
+  for (const [id, value] of Object.entries(settings.credentials ?? {})) {
+    if (!isProvider(id) || value?.mode !== 'encrypted' || typeof value.data !== 'string' || !value.data) continue
+    try { credentials[id] = { mode: 'encrypted', data: value.data, baseUrl: normalizeBaseUrl(id, value.baseUrl, development) } } catch { continue }
+  }
+  let baseUrl = PROVIDERS[provider].baseUrl as string
+  let model = ''
+  if (provider === settings.provider) {
+    try {
+      baseUrl = normalizeBaseUrl(provider, settings.baseUrl, development)
+      model = isModelId(settings.model) ? settings.model : ''
+    } catch { model = '' }
+  }
+  return { ...settings, language: languageOf(settings.language), provider, baseUrl, model, credentials }
 }
 
 export function atomicWrite(path: string, text: string): void {
@@ -87,14 +108,13 @@ export class Store implements ConversationStore {
   private journal: string
   private logDir: string
 
-  constructor(private readonly root: string) {
+  constructor(private readonly root: string, development = false) {
     mkdirSync(root, { recursive: true, mode: 0o700 })
     this.journal = join(root, 'messages.jsonl')
     this.logDir = join(root, 'logs')
     const settings = loadVersioned(join(root, 'settings.json'), { ...defaults, credentials: {} }, (previous: LegacySettings): StoredSettings => {
       const { secret, ...fields } = previous
-      return { ...defaults, ...fields, schemaVersion: 2, provider: 'anthropic', baseUrl: TOKEN_HARBOR,
-        credentials: secret ? { anthropic: { ...secret, baseUrl: TOKEN_HARBOR } } : {} }
+      return { ...defaults, ...fields, schemaVersion: 2, provider: defaults.provider, baseUrl: defaults.baseUrl, model: '', credentials: {} }
     })
     const initialState = newState()
     const state = loadVersioned(join(root, 'state.json'), initialState, (previous: LegacyState): State => {
@@ -102,11 +122,13 @@ export class Store implements ConversationStore {
       return { ...initialState, ...previous, schemaVersion: 2,
         memory: { facts: previous.memory.facts.map(migrateItem), episodes: previous.memory.episodes.map(migrateItem) } }
     })
-    this.settings = settings.value
+    this.settings = supportedSettings(settings.value, development)
     this.state = state.value
+    const legacySilenceBlock = this.state.relationship.block.reason === 'Varios mensajes vistos sin respuesta'
+    if (legacySilenceBlock) this.state.relationship.block = { active: false }
     this.loadHistory()
-    if (settings.migrated) this.saveSettings(this.settings)
-    if (state.migrated) this.saveState()
+    if (settings.migrated || JSON.stringify(settings.value) !== JSON.stringify(this.settings)) this.saveSettings(this.settings)
+    if (state.migrated || legacySilenceBlock) this.saveState()
   }
 
   private loadHistory(): void {
@@ -117,7 +139,7 @@ export class Store implements ConversationStore {
     for (const [index, line] of lines.entries()) {
       if (!line.trim()) continue
       try { this.replay(JSON.parse(line) as JournalEntry) } catch {
-        if (index !== lines.length - 1) throw new Error('Historial local dañado')
+        if (index !== lines.length - 1) throw new Error('Local chat history is damaged')
         atomicWrite(this.journal, lines.slice(0, -1).map(entry => `${entry}\n`).join(''))
         repaired = true
       }
@@ -176,7 +198,7 @@ export class Store implements ConversationStore {
     receipts.forEach(receipt => this.replay(receipt))
   }
 
-  log(operation: 'generate' | 'test' | 'runtime' | 'notification', status: string, tokens?: { input: number; output: number }): void {
+  log(operation: 'generate' | 'test' | 'models' | 'runtime' | 'notification', status: string, tokens?: { input: number; output: number }): void {
     mkdirSync(this.logDir, { recursive: true, mode: 0o700 })
     appendFileSync(join(this.logDir, 'main.log'), `${JSON.stringify({ ts: new Date().toISOString(), operation, status, tokens })}\n`, { mode: 0o600 })
   }

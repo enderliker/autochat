@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { AutoChatBridge, Snapshot } from '../../shared/types'
+import { errors, type ErrorCode } from '../../shared/i18n'
 
 declare global { interface Window { autochat: AutoChatBridge } }
 
@@ -15,11 +16,9 @@ export const useChat = create<{ snapshot: Snapshot | null; view: View; draft: st
 
 export function errorMessage(error: unknown): string {
   const message = error instanceof Error ? error.message : ''
-  const safe = ['Revisa los campos de texto.', 'El identificador del modelo no es válido.', 'No se encontró la clave de TokenHarbor en LiteLLM.',
-    'La clave de LiteLLM solo se importa para TokenHarbor.', 'La clave de API no es válida.', 'Añade una clave disponible para este proveedor y URL.',
-    'Usa una URL base HTTPS sin credenciales, parámetros ni fragmentos.', 'No se pudo cifrar la clave. Desbloquea el llavero del sistema.',
-    'Escribe un recuerdo válido.', 'Escribe un tema de al menos tres caracteres.']
-  return safe.find(text => message.endsWith(text)) ?? 'No se pudo completar la acción. Inténtalo otra vez.'
+  const language = useChat.getState().snapshot?.settings.language ?? 'en'
+  const code = message.match(/autochat:(\w+)$/u)?.[1] as ErrorCode | undefined
+  return code && Object.hasOwn(errors[language], code) ? errors[language][code] : errors[language].failed
 }
 
 export async function action(task: () => Promise<unknown>, success = ''): Promise<boolean> {

@@ -1,11 +1,11 @@
-export const DEFAULT_MODEL = 'deepseek-v4.1-flash:free'
-export const TOKEN_HARBOR = 'https://tokenharbor.ai'
 export const PROVIDERS = {
   anthropic: { label: 'Anthropic Messages', baseUrl: 'https://api.anthropic.com' },
   'openai-chat': { label: 'OpenAI Chat Completions', baseUrl: 'https://api.openai.com' },
   'openai-responses': { label: 'OpenAI Responses', baseUrl: 'https://api.openai.com' },
 } as const
 export type ProviderId = keyof typeof PROVIDERS
+export type Language = 'en' | 'es'
+export const DEFAULT_CHARACTER = 'Curious, laid-back, with a dry sense of humor'
 export const MAX_MESSAGE = 4000
 export const HOUR = 3_600_000
 export const DAY = 24 * HOUR
@@ -28,6 +28,7 @@ export type Message = {
 }
 
 export type Preferences = {
+  language: Language
   name: string
   gender: Gender
   character: string
@@ -43,12 +44,12 @@ export type Preferences = {
   closeToTray: boolean
   onboarded: boolean
 }
-export type KeyStatus = 'encrypted' | 'local' | 'unavailable'
+export type KeyStatus = 'encrypted' | 'unavailable'
 export type SettingsView = Preferences & {
   keyStorage: Partial<Record<ProviderId, { baseUrl: string; status: KeyStatus }>>
-  canImport: boolean
+  allowLocalEndpoint: boolean
 }
-export type SettingsInput = Partial<Preferences> & { apiKey?: string; importKey?: boolean }
+export type SettingsInput = Partial<Preferences> & { apiKey?: string }
 
 export type RelationEvent = { ts: number; kind: 'seen_unanswered' | 'hostile' | 'blocked' | 'repaired' | 'withdrawal' }
 export type Grievance = { id: string; ts: number; summary: string; intensity: number; resolved: boolean }
@@ -83,16 +84,20 @@ export type Snapshot = {
   relationship: PublicRelationship
   typing: boolean
   offline: boolean
+  connected: boolean
   paused: boolean
   muteUntil: number | null
   nextImpulseAt: number | null
   retryMessageId: string | null
 }
-export type ConnectionResult = { ok: boolean; message: string }
+export type ConnectionError = 'testingBusy' | 'invalidEndpoint' | 'invalidConnection' | 'keyRequired' | 'keyRejected' | 'rateLimited' | 'modelRejected' | 'emptyResponse' | 'connectionFailed'
+export type ConnectionResult = { ok: true; code: 'connected' } | { ok: false; code: ConnectionError }
+export type ModelListInput = Pick<SettingsInput, 'provider' | 'baseUrl' | 'apiKey'>
+export type ModelListResult = { ok: true; models: string[] } | { ok: false; code: ConnectionError | 'modelsUnavailable' }
 
 export const IPC = {
   history: 'chat:history', send: 'chat:send', seen: 'chat:mark-seen', retry: 'chat:retry',
-  settings: 'settings:set', test: 'settings:test',
+  settings: 'settings:set', test: 'settings:test', models: 'settings:models',
   pause: 'app:pause', mute: 'app:mute', reset: 'relationship:reset', forget: 'relationship:forget',
   editMemory: 'relationship:edit-memory', blockTopic: 'relationship:block-topic', unblockTopic: 'relationship:unblock-topic', closeThread: 'relationship:close-thread',
   wipe: 'app:wipe', export: 'chat:export', quit: 'app:quit', update: 'app:update', message: 'ai:message',
@@ -105,6 +110,7 @@ export interface AutoChatBridge {
   retry(): Promise<void>
   save(input: SettingsInput): Promise<void>
   test(input: SettingsInput): Promise<ConnectionResult>
+  models(input: ModelListInput): Promise<ModelListResult>
   pause(paused: boolean): Promise<void>
   mute(mode: 'one' | 'three' | 'tomorrow' | 'off'): Promise<void>
   reset(): Promise<void>

@@ -237,7 +237,7 @@ describe('hilos y control de memoria', () => {
     store.state.nextImpulseAt = Date.now() + 9 * MINUTE
     engine.wake()
     await vi.advanceTimersByTimeAsync(12 * MINUTE)
-    const prompt = draft.mock.calls.find(([entry]) => entry.instruction.startsWith('Inicia contacto'))?.[0]
+    const prompt = draft.mock.calls.find(([entry]) => entry.instruction.startsWith('Start a conversation'))?.[0]
     expect(prompt).toBeDefined()
     expect(JSON.stringify(prompt)).not.toMatch(/piano|recital/iu)
   })

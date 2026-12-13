@@ -1,10 +1,17 @@
-import type { Phase } from '../shared/types'
+import type { Language, Phase } from '../shared/types'
 import { between, clamp } from './time'
 
-export const readingDelay = (random: () => number) => between(random, 1000, 15_000)
+export const readingDelay = (text: string, random: () => number) => clamp(text.length * 23 + between(random, 800, 4200), 1000, 12_000)
 export function typingDelay(text: string, phase: Phase, random: () => number): number {
-  if (random() < 0.2) return between(random, 30_000, 90_000)
-  return clamp(text.length / 14 * 1000 * between(random, 0.78, 1.25) * (phase === 'distant' ? 1.35 : 1), 1500, 12_000)
+  const writing = text.length / between(random, 11, 24) * 1000
+  const hesitation = phase === 'distant' ? between(random, 900, 2400) : between(random, 350, 1100)
+  return clamp(writing + hesitation, 1000, 18_000)
+}
+
+export function chatLanguage(text: string, fallback: Language): Language {
+  if (/[¿¡ñ]/iu.test(text) || /\b(?:hola|gracias|tengo|puedes|quiero|buenas|estoy|cómo|qué|también|claro)\b/iu.test(text)) return 'es'
+  if (/\b(?:hello|thanks|thank|hey|what|please|you|the|i'm|i’ve)\b/iu.test(text)) return 'en'
+  return fallback
 }
 
 export function bubbles(messages: string[], phase: Phase): string[] {

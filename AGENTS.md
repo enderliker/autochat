@@ -1,7 +1,9 @@
 # AutoChat
 
-- Instala dependencias con `npm ci`; valida con `npm test` y `npm run build`; empaqueta con `npm run dist`.
-- Usa TypeScript estricto. No añadas comentarios inline.
-- Mantén atómicas las transiciones de `src/main/conversation.ts`: cambia conjuntamente el estado relacionado antes de persistirlo y publicarlo.
-- No registres claves, contenido del chat, memoria, prompts ni cuerpos o errores crudos de los proveedores. Los logs solo admiten estados conocidos y métricas numéricas.
-- No versionees datos locales, credenciales, resultados de compilación ni `.codex/`.
+- Install with `npm ci`. Validate with `npm test` and `npm run build`. Package with `npm run dist` on Linux or `npm run dist:win` on Windows.
+- Use strict TypeScript. Do not add inline comments.
+- Keep transitions in `src/main/conversation.ts` atomic: update related state together before persisting and publishing it.
+- Keep English and Spanish renderer and desktop text in sync. Do not translate user-authored content or provider protocol fields.
+- Never log credentials, chat content, memories, prompts, or raw provider responses or errors. Logs contain only known status codes and numeric metrics.
+- Do not commit local data, credentials, build outputs, or `.codex/`.
+- Keep release tags in sync with the version in `package.json` and `package-lock.json`. Publish installers from the native Windows and Linux jobs in `.github/workflows/release.yml`.

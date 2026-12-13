@@ -2,13 +2,15 @@ import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { DAY, HOUR, MINUTE, TOKEN_HARBOR, type Message } from '../src/shared/types'
+import { DAY, HOUR, MINUTE, PROVIDERS, type Message } from '../src/shared/types'
+import { chatLanguage, readingDelay, typingDelay } from '../src/main/humanize'
+import { buildPrompt } from '../src/main/prompts'
 import { contextMemory, remember } from '../src/main/memory'
 import { parseDraft } from '../src/main/parser'
-import { applyUser, decay, newRelationship, phase, repair } from '../src/main/relationship'
+import { applyAssessment, applyUser, decay, newRelationship, phase, repair } from '../src/main/relationship'
 import { afterWake, initiativeNotBefore, nextImpulse, randomFrom } from '../src/main/scheduler'
 import { evaluateSeen, nudgeDelivered, trackSeen } from '../src/main/seen'
-import { newState, Store } from '../src/main/store'
+import { defaults, newState, Store } from '../src/main/store'
 import { recordThreads, maintainThreads, type PendingThread } from '../src/main/threads'
 
 const origin = new Date(2026, 7, 1).valueOf()
@@ -58,19 +60,17 @@ describe('relación y visto', () => {
     expect(relation.grievances.every(grievance => grievance.resolved)).toBe(true)
   })
 
-  it('registra un solo evento por visto y nunca habilita un tercer seguimiento', () => {
+  it('records a missed reply without treating silence as hurt or allowing a second nudge', () => {
     const relation = newRelationship()
     const message: Message = { id: 'one', exchangeId: 'initiative:one', kind: 'initiative', role: 'assistant', text: 'hola', ts: origin, readAt: origin }
     trackSeen(relation, [message], origin, () => 0.5)
     const entry = relation.seenUnanswered[0]
     expect(entry.dueAt).toBe(origin + 12 * HOUR)
-    expect(evaluateSeen(relation, entry, 'realistic', entry.dueAt!, () => 0.1)).toBe(true)
-    expect(relation.hurt).toBeGreaterThan(0)
-    nudgeDelivered(entry, origin + 12 * HOUR, () => 0.5)
-    expect(evaluateSeen(relation, entry, 'realistic', entry.dueAt!, () => 0.1)).toBe(true)
-    nudgeDelivered(entry, origin + DAY, () => 0.5)
+    expect(evaluateSeen(relation, entry, entry.dueAt!, () => 0.1)).toBe(true)
+    expect(relation.hurt).toBe(0)
+    nudgeDelivered(entry)
     expect(entry.dueAt).toBeNull()
-    expect(evaluateSeen(relation, entry, 'realistic', origin + DAY, () => 0)).toBe(false)
+    expect(evaluateSeen(relation, entry, origin + DAY, () => 0)).toBe(false)
     expect(relation.events).toHaveLength(1)
   })
 
@@ -79,6 +79,30 @@ describe('relación y visto', () => {
     for (let index = 0; index < 10; index++) applyUser(relation, 'idiota', 'off', origin + index)
     expect(phase(relation)).toBe('warm')
     expect(relation.grievances).toEqual([])
+  })
+
+  it('does not let a hostile inference change the tone of a brief acknowledgment', () => {
+    const relation = newRelationship()
+    for (let index = 0; index < 12; index++) {
+      applyUser(relation, 'ok', 'realistic', origin + index)
+      applyAssessment(relation, 'ok', 'realistic', origin + index, 'hostile', { hurt: 0.15, trust: -0.1 })
+    }
+    expect(relation).toEqual(newRelationship())
+  })
+})
+
+describe('conversation pacing and language', () => {
+  it('uses text length to vary simulated delays without long artificial waits', () => {
+    expect(readingDelay('Hey', () => 0.5)).toBeLessThan(readingDelay('Longer text '.repeat(25), () => 0.5))
+    expect(typingDelay('Hey', 'warm', () => 0.5)).toBeLessThan(typingDelay('Longer text '.repeat(25), 'warm', () => 0.5))
+    expect(typingDelay('Longer text '.repeat(100), 'warm', () => 0.5)).toBeLessThanOrEqual(18_000)
+  })
+
+  it('defaults to English and uses Spanish when selected or when replying to Spanish', () => {
+    expect(buildPrompt('opening', defaults, newState(), [], origin).system).toContain('use English')
+    expect(buildPrompt('opening', { ...defaults, language: 'es' }, newState(), [], origin).system).toContain('use Spanish')
+    expect(chatLanguage('¡Hola!', 'en')).toBe('es')
+    expect(chatLanguage('Thanks!', 'es')).toBe('en')
   })
 })
 
@@ -140,7 +164,7 @@ describe('almacenamiento', () => {
     const directory = mkdtempSync(join(tmpdir(), 'autochat-test-'))
     try {
       const store = new Store(directory)
-      store.saveSettings({ ...store.settings, credentials: { anthropic: { baseUrl: TOKEN_HARBOR, mode: 'encrypted', data: 'not-a-real-key' } } })
+      store.saveSettings({ ...store.settings, language: 'es', credentials: { anthropic: { baseUrl: PROVIDERS.anthropic.baseUrl, mode: 'encrypted', data: 'not-a-real-key' } } })
       const message: Message = { id: 'one', role: 'user', kind: 'user', text: 'hola', ts: origin }
       store.append(message)
       store.markRead(['one'], origin + 1000)
@@ -150,15 +174,19 @@ describe('almacenamiento', () => {
       appendFileSync(journal, '{"partial":')
       const reopened = new Store(directory)
       expect(reopened.messages).toEqual([{ ...message, readAt: origin + 1000 }])
+      expect(reopened.settings.language).toBe('es')
+      expect(reopened.settings.credentials.anthropic?.data).toBe('not-a-real-key')
       expect(reopened.state.nextImpulseAt).toBe(origin + HOUR)
       expect(readFileSync(journal, 'utf8')).not.toContain('partial')
-      expect(statSync(join(directory, 'settings.json')).mode & 0o777).toBe(0o600)
-      expect(statSync(join(directory, 'state.json')).mode & 0o777).toBe(0o600)
-      expect(statSync(journal).mode & 0o777).toBe(0o600)
+      if (process.platform !== 'win32') {
+        expect(statSync(join(directory, 'settings.json')).mode & 0o777).toBe(0o600)
+        expect(statSync(join(directory, 'state.json')).mode & 0o777).toBe(0o600)
+        expect(statSync(journal).mode & 0o777).toBe(0o600)
+      }
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 
-  it('migra v1 sin perder recibos, recuerdos, relación ni credenciales', () => {
+  it('migrates v1 without losing chat, receipt, memory, or relationship data and drops the obsolete connection', () => {
     const directory = mkdtempSync(join(tmpdir(), 'autochat-v1-'))
     try {
       const state = newState()
@@ -172,9 +200,21 @@ describe('almacenamiento', () => {
       expect(migrated.messages).toEqual([{ ...message, readAt: origin + 1000 }])
       expect(migrated.state.relationship.trust).toBe(0.74)
       expect(migrated.state.memory.facts).toEqual([{ id: 'memory', ts: origin, text: 'Examen de piano', sourceMessageId: 'one', lastUsedAt: 0, confidence: null, status: 'active' }])
-      expect(migrated.settings).toMatchObject({ schemaVersion: 2, name: 'Ada', model: 'legacy-model', credentials: { anthropic: { ...secret, baseUrl: TOKEN_HARBOR } } })
+      expect(migrated.settings).toMatchObject({ schemaVersion: 2, language: 'en', name: 'Ada', model: '', credentials: {} })
       expect(readFileSync(join(directory, 'settings.json'), 'utf8')).not.toContain('"secret"')
       expect(new Store(directory).state).toEqual(migrated.state)
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
+
+  it('drops unsupported v2 connections without rebinding their keys and keeps official credentials', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'autochat-v2-'))
+    try {
+      writeFileSync(join(directory, 'settings.json'), JSON.stringify({ ...defaults, onboarded: true, baseUrl: 'http://retired.example', model: 'legacy-model',
+        credentials: { anthropic: { baseUrl: 'http://retired.example', mode: 'encrypted', data: 'retired-key' },
+          'openai-responses': { baseUrl: `${PROVIDERS['openai-responses'].baseUrl}/v1`, mode: 'encrypted', data: 'retained-key' } } }))
+      expect(new Store(directory).settings).toMatchObject({ onboarded: true, model: '', baseUrl: PROVIDERS.anthropic.baseUrl,
+        credentials: { 'openai-responses': { baseUrl: PROVIDERS['openai-responses'].baseUrl, mode: 'encrypted', data: 'retained-key' } } })
+      expect(readFileSync(join(directory, 'settings.json'), 'utf8')).not.toMatch(/retired|legacy-model/u)
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 })

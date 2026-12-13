@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DAY, HOUR, MAX_MESSAGE, MINUTE, type Kind, type Message } from '../shared/types'
-import { bubbles, readingDelay, typingDelay } from './humanize'
+import { appError } from '../shared/i18n'
+import { bubbles, chatLanguage, readingDelay, typingDelay } from './humanize'
 import { remember } from './memory'
 import { cleanText, type Draft } from './parser'
 import { buildPrompt, type Intent, type Prompt } from './prompts'
@@ -114,7 +115,7 @@ export class Conversation {
     const message: Message = { id: randomUUID(), kind: 'user', role: 'user', text, ts: now }
     this.store.append(message)
     this.state.pendingIds.push(message.id)
-    this.state.pending = { dueAt: now + readingDelay(this.random), attempts: 0, firstFailureAt: null, failed: false }
+    this.state.pending = { dueAt: now + readingDelay(text, this.random), attempts: 0, firstFailureAt: null, failed: false }
     this.sync()
   }
 
@@ -186,7 +187,7 @@ export class Conversation {
     const item = this.memories().find(entry => entry.id === id)
     if (!item) return
     const revised = cleanText(text, 260, false)
-    if (!revised) throw new Error('Escribe un recuerdo válido.')
+    if (!revised) throw appError('invalidMemory')
     this.job?.abort.abort()
     item.text = revised
     item.confidence = null
@@ -197,7 +198,7 @@ export class Conversation {
     const item = this.memories().find(entry => entry.id === id)
     if (!item) return
     const topic = cleanText(text, 260, false)
-    if (normalizeTopic(topic).length < 3) throw new Error('Escribe un tema de al menos tres caracteres.')
+    if (normalizeTopic(topic).length < 3) throw appError('invalidTopic')
     this.job?.abort.abort()
     const related = this.state.threads.filter(thread => thread.sourceMessageId === item.sourceMessageId || containsTopic(item.text, thread.evidence))
     const sourceMessageIds = [...new Set([item.sourceMessageId, ...related.map(thread => thread.sourceMessageId)])]
@@ -303,11 +304,11 @@ export class Conversation {
     const freshest = seen.at(-1)
     if (freshest) {
       const expired = now - (freshest.dueAt ?? now) > WAKE_GRACE
-      const canNudge = seen.map(entry => evaluateSeen(this.relation, entry, this.store.settings.emotion, now, this.random)).at(-1)
+      const canNudge = seen.map(entry => evaluateSeen(this.relation, entry, now, this.random)).at(-1)
       if (expired || !canNudge || this.relation.block.active || this.store.messages.at(-1)?.exchangeId !== freshest.exchangeId || this.state.unreadInitiatives >= 3) { this.sync(); return }
       this.run(true, async signal => {
-        const delivered = await this.proactive('nudge', signal, freshest.exchangeId, `Han pasado ${Math.round((now - freshest.seenAt) / HOUR)} horas.`)
-        if (delivered && !signal.aborted) nudgeDelivered(freshest, this.now, this.random)
+        const delivered = await this.proactive('nudge', signal, freshest.exchangeId)
+        if (delivered && !signal.aborted) nudgeDelivered(freshest)
       })
       return
     }
@@ -391,8 +392,8 @@ export class Conversation {
       this.scheduleInitiative(this.now)
     }
     const burst = kind === 'initiative' && !this.seenSilence() && this.state.unreadInitiatives < 2 && this.random() < 0.2
-    const context = [note, this.absence ? 'Puedes reconocer una ausencia larga una sola vez, sin reproches.' : '',
-      burst ? 'Si quieres escribir, divide lo que tienes que decir en dos mensajes breves que se complementen.' : '']
+    const context = [note, this.absence ? 'Pick up naturally without remarking on the break.' : '',
+      burst ? 'A second bubble is fine if it adds a genuinely separate thought.' : '']
       .filter(Boolean).join(' ')
     let draft: Draft
     try { draft = await this.request(kind, signal, context) } catch {
@@ -408,7 +409,7 @@ export class Conversation {
     this.offline = false
     if ((!draft.send && kind !== 'opening') || this.relation.block.active || this.state.contactOnHold) return false
     const topics = [...this.state.blockedTopics, ...deferredTopics(this.state.threads, this.now)]
-    const lines = (draft.send ? draft.messages : ['hey. ¿hola?']).filter(line => !isBlocked(topics, line))
+    const lines = (draft.send ? draft.messages : [this.store.settings.language === 'es' ? 'Hola :)' : 'Hey :)']).filter(line => !isBlocked(topics, line))
     const count = await this.deliver(lines.slice(0, burst ? 2 : 1), kind, exchange, signal, () => {
       this.absence = false
       if (opening) {
@@ -453,7 +454,7 @@ export class Conversation {
     }
     let draft: Draft
     const stale = this.resumed || this.absence
-    try { draft = await this.request(intent, signal, stale ? 'El intercambio estuvo en pausa. Si lo mencionas, hazlo una sola vez y sin reproche.' : undefined, history, sources) } catch {
+    try { draft = await this.request(intent, signal, stale ? 'The conversation is resuming. Respond to what was said; do not invent a reason for the gap.' : undefined, history, sources) } catch {
       if (signal.aborted) return
       this.offline = true
       if (intent === 'apology' && local.apology) repair(this.relation, this.now)
@@ -485,8 +486,7 @@ export class Conversation {
       this.finish(ids)
       return
     }
-    const fallback = /^[\x00-\x7F]+$/u.test(latest.text) && /\b(?:i|you|the|what|hey|thanks)\b/iu.test(latest.text)
-      ? 'i’m not sure what to say.' : 'no sé bien qué decir.'
+    const fallback = chatLanguage(latest.text, this.store.settings.language) === 'es' ? 'No sé bien qué decir.' : 'I’m not quite sure what to say.'
     const safeLines = draft.send ? draft.messages.filter(line => !isBlocked(this.state.blockedTopics, line)) : []
     if (!safeLines.length && isBlocked(this.state.blockedTopics, fallback)) { this.finish(ids); return }
     const lines = safeLines.length ? safeLines : [fallback]
@@ -496,7 +496,7 @@ export class Conversation {
         recordThreads(this.state.threads, this.state.contactOnHold ? { ...draft, openThreads: [] } : draft, sources, this.state.blockedTopics, this.now, this.random)
       }
       this.finish(ids)
-      if (!this.state.pending && !this.state.contactOnHold && !this.relation.block.active && this.relation.affection >= 0.48 && this.random() < 0.35) {
+      if (!this.state.pending && !this.state.contactOnHold && !this.relation.block.active && this.visible && this.relation.affection >= 0.55 && this.random() < 0.1) {
         this.state.followupAt = this.now + between(this.random, 1, 10) * MINUTE
       }
     }, latest.id)

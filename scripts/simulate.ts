@@ -37,7 +37,7 @@ const relation = newRelationship()
 const last: Message = { id: 'seen', exchangeId: 'initiative:seen', kind: 'initiative', role: 'assistant', text: 'hola', ts: now, readAt: now }
 trackSeen(relation, [last], now, random)
 const seen = relation.seenUnanswered[0]
-if (evaluateSeen(relation, seen, 'realistic', seen.dueAt!, () => 0.2)) nudgeDelivered(seen, now + 12 * HOUR, random)
+if (evaluateSeen(relation, seen, seen.dueAt!, () => 0.2)) nudgeDelivered(seen)
 console.log(`Visto: ${relation.events.length} evento, ${seen.nudges} seguimiento, fase ${phase(relation)}.`)
 for (let index = 0; index < 6; index++) applyUser(relation, 'idiota', 'realistic', now + index)
 console.log(`Hostilidad repetida: ${phase(relation)}.`)

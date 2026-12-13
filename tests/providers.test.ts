@@ -4,10 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '../src/main/providers'
-import { normalizeBaseUrl } from '../src/main/providers/config'
+import { apiEndpoint, normalizeBaseUrl } from '../src/main/providers/config'
+import { listModels } from '../src/main/providers/models'
 import { defaults, Store } from '../src/main/store'
 import type { Prompt } from '../src/main/prompts'
-import { TOKEN_HARBOR, type ProviderId } from '../src/shared/types'
+import { PROVIDERS, type ProviderId } from '../src/shared/types'
 
 const secret = 'fixture-credential-12345'
 const otherSecret = 'fixture-credential-other'
@@ -29,10 +30,11 @@ describe('proveedores', () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(wire))
     vi.stubGlobal('fetch', fetch)
     const log = vi.fn()
-    const client = createProvider({ provider, baseUrl: 'https://provider.example/v1/', model: 'fixture-model' }, secret, log, false, [otherSecret])
+    const baseUrl = PROVIDERS[provider].baseUrl
+    const client = createProvider({ provider, baseUrl: `${baseUrl}/v1/`, model: 'fixture-model' }, secret, log, false, [otherSecret])
     expect(await client.draft(prompt, new AbortController().signal)).toMatchObject({ messages: ['hola [clave omitida]'], facts: [{ text: 'recuerdo [clave omitida]' }] })
     const [url, request] = fetch.mock.calls[0]
-    expect(url).toBe(`https://provider.example${path}`)
+    expect(url).toBe(`${baseUrl}${path}`)
     expect(request?.redirect).toBe('error')
     expect(request?.headers).toMatchObject(provider === 'anthropic' ? { 'x-api-key': secret, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${secret}` })
     expect(request?.body).not.toContain(secret)
@@ -61,7 +63,7 @@ describe('proveedores', () => {
         expect(result.ok).toBe(true)
       }
       expect(seen.map(entry => entry.url)).toEqual(ids.map(provider => protocols[provider].path))
-      expect(seen.every(entry => entry.body.includes('conexión correcta') && !entry.body.includes(secret))).toBe(true)
+      expect(seen.every(entry => entry.body.includes('Connection successful') && !entry.body.includes(secret))).toBe(true)
       expect((await createProvider({ provider: 'anthropic', baseUrl: `${baseUrl}/redirect`, model: 'fixture-model' }, secret, vi.fn(), true).test()).ok).toBe(false)
       expect(seen.map(entry => entry.url)).not.toContain('/trap')
     } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
@@ -72,7 +74,7 @@ describe('proveedores', () => {
     const store = new Store(directory)
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(`texto privado ${secret}`, { status: 401 })))
     try {
-      const client = createProvider({ ...defaults, baseUrl: TOKEN_HARBOR }, secret, store.log.bind(store))
+      const client = createProvider({ ...defaults, model: 'fixture-model' }, secret, store.log.bind(store))
       await expect(client.draft(prompt, new AbortController().signal)).rejects.toThrow('http_401')
       const log = readFileSync(join(directory, 'logs/main.log'), 'utf8')
       expect(JSON.parse(log)).toMatchObject({ operation: 'generate', status: 'http_401' })
@@ -80,12 +82,41 @@ describe('proveedores', () => {
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 
-  it('solo permite HTTPS o localhost en desarrollo y rechaza credenciales y parámetros en la URL', () => {
-    expect(normalizeBaseUrl(' https://provider.example/gateway/v1/ ', false)).toBe('https://provider.example/gateway/v1')
-    expect(normalizeBaseUrl('http://localhost:8080', true)).toBe('http://localhost:8080')
-    expect(() => normalizeBaseUrl('http://localhost:8080', false)).toThrow()
-    for (const url of ['https://secret@example.com', 'https://example.com?secret', 'https://example.com/#secret', 'http://localhost.example.com', 'http://127.0.0.1']) {
-      expect(() => normalizeBaseUrl(url, true)).toThrow()
+  it('supports HTTPS gateways and restricts plaintext transport to localhost in development', () => {
+    expect(normalizeBaseUrl('openai-chat', ' https://api.openai.com/v1/ ', false)).toBe('https://api.openai.com')
+    expect(normalizeBaseUrl('anthropic', 'http://localhost:8080', true)).toBe('http://localhost:8080')
+    expect(() => normalizeBaseUrl('anthropic', 'http://localhost:8080', false)).toThrow()
+    expect(apiEndpoint('anthropic', 'https://api.arena.ai', 'messages', false)).toBe('https://api.arena.ai/v1/messages')
+    expect(apiEndpoint('openai-chat', 'https://api.arena.ai/v1', 'chat/completions', false)).toBe('https://api.arena.ai/v1/chat/completions')
+    expect(apiEndpoint('openai-responses', 'https://gateway.example/api/v2', 'responses', false)).toBe('https://gateway.example/api/v2/responses')
+    expect(apiEndpoint('anthropic', 'https://gateway.example/anthropic/v1/', 'models', false)).toBe('https://gateway.example/anthropic/v1/models')
+    for (const url of ['https://secret@api.anthropic.com', 'https://api.anthropic.com?secret', 'https://api.anthropic.com/#secret', 'https://api.anthropic.com/v1/messages',
+      'http://localhost.example.com', 'http://127.0.0.1']) {
+      expect(() => normalizeBaseUrl('anthropic', url, true)).toThrow()
     }
+  })
+
+  it('lists OpenAI-compatible models without sending prompt text or changing the configured version path', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ data: [{ id: 'router-auto' }, { id: 'router-auto' }, { id: '<invalid>' }, { id: secret }] }))
+    vi.stubGlobal('fetch', fetch)
+    const models = await listModels({ provider: 'openai-chat', baseUrl: 'https://gateway.example/openai/v2' }, secret, false, new AbortController().signal)
+    expect(models).toEqual({ ok: true, models: ['router-auto'] })
+    const [url, request] = fetch.mock.calls[0]
+    expect(String(url)).toBe('https://gateway.example/openai/v2/models')
+    expect(request).toMatchObject({ method: 'GET', headers: { authorization: `Bearer ${secret}` }, redirect: 'error' })
+    expect(request?.body).toBeUndefined()
+  })
+
+  it('supports Anthropic-compatible model pagination and retries catalog authentication with Bearer on the same endpoint', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'first-model' }], has_more: true, last_id: 'first-model' }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: 'second-model' }], has_more: false }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await listModels({ provider: 'anthropic', baseUrl: 'https://gateway.example' }, secret, false, new AbortController().signal))
+      .toEqual({ ok: true, models: ['first-model', 'second-model'] })
+    expect(fetch.mock.calls[0][1]?.headers).toMatchObject({ 'x-api-key': secret, 'anthropic-version': '2023-06-01' })
+    expect(fetch.mock.calls[1][1]?.headers).toMatchObject({ authorization: `Bearer ${secret}` })
+    expect(fetch.mock.calls[2][0].toString()).toBe('https://gateway.example/v1/models?after_id=first-model')
   })
 })

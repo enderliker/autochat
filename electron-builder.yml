@@ -21,4 +21,18 @@ linux:
   icon: resources/icon.png
   syncDesktopName: true
   maintainer: AutoChat <autochat@users.noreply.github.com>
-  synopsis: Conversación de escritorio con una persona simulada
+  synopsis: Desktop chat with an AI persona
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: x64
+nsis:
+  artifactName: AutoChat-Setup-${version}-${arch}.${ext}
+  oneClick: false
+  perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  installerLanguages:
+    - en_US
+    - es_ES

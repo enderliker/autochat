@@ -1,23 +1,31 @@
 import { useEffect } from 'react'
-import { ArrowLeft, BookOpen, Settings2, X } from 'lucide-react'
+import { BookOpen, MessagesSquare, Pause, Play, Settings2, X } from 'lucide-react'
 import { ChatView } from './ChatView'
+import { strings, useText } from './i18n'
 import { Onboarding } from './Onboarding'
 import { RelationshipPanel } from './RelationshipPanel'
 import { SettingsView } from './SettingsView'
 import { action, useChat } from './store'
 import { monogram } from './ui'
 
+const navigation = [
+  { id: 'chat', icon: MessagesSquare }, { id: 'relationship', icon: BookOpen }, { id: 'settings', icon: Settings2 },
+] as const
+
 export function App() {
   const { snapshot, view, setView, error, setError, alert, setAlert } = useChat()
+  const text = useText()
+  const language = snapshot?.settings.language ?? 'en'
+  const onboarded = snapshot?.settings.onboarded
   useEffect(() => {
     const { setSnapshot, setView, setError } = useChat.getState()
     let receivedUpdate = false
     const unsubscribe = window.autochat.subscribe(value => { receivedUpdate = true; setSnapshot(value) })
     const onOpen = window.autochat.onOpenChat(() => setView('chat'))
-    void window.autochat.get().then(value => { if (!receivedUpdate) setSnapshot(value) }).catch(() => setError('No se pudo abrir el almacenamiento local.'))
+    void window.autochat.get().then(value => { if (!receivedUpdate) setSnapshot(value) }).catch(() => setError(strings.en.storageError))
     return () => { unsubscribe(); onOpen() }
   }, [])
-  const onboarded = snapshot?.settings.onboarded
+  useEffect(() => { document.documentElement.lang = language }, [language])
   useEffect(() => {
     const update = () => { void window.autochat.seen(Boolean(onboarded && view === 'chat' && !document.hidden)).catch(() => {}) }
     if (!onboarded) setView('chat')
@@ -26,26 +34,34 @@ export function App() {
     return () => document.removeEventListener('visibilitychange', update)
   }, [onboarded, setView, view])
 
-  if (!snapshot) return <div className="loading"><strong className="wordmark">AutoChat</strong><span role="status">{error || 'Abriendo el chat…'}</span></div>
-  const { settings, paused, offline, typing } = snapshot
-  const status = paused ? 'En pausa' : offline ? 'Sin conexión' : typing ? 'escribiendo…' : ''
-  return <div className="app-shell">
+  if (!snapshot) return <div className="loading"><strong className="wordmark">AutoChat</strong><span role="status">{error || text.openingChat}</span></div>
+  const { settings, paused, offline, typing, connected } = snapshot
+  const status = paused ? text.paused : !connected ? text.notConnected : offline ? text.offline : typing && view === 'chat' ? text.typing : text.aiPersona
+  return <div className={onboarded ? 'app-shell desktop-shell' : 'app-shell'}>
     {!onboarded ? <Onboarding settings={settings} /> : <>
-      <header className="topbar">
-        <div className="identity">
-          {view !== 'chat' && <button className="icon-button back" aria-label="Volver al chat" title="Volver al chat" onClick={() => setView('chat')}><ArrowLeft size={19} /></button>}
-          <div className="avatar" aria-hidden="true">{monogram(settings.name)}</div>
-          <div className="identity-text"><div className="person-name">{settings.name}</div><div className={`presence ${offline ? 'offline' : ''}`} role="status">{status || 'AutoChat'}</div></div>
-        </div>
-        <nav aria-label="Vistas">
-          <button className="icon-button" aria-current={view === 'relationship' ? 'page' : undefined} aria-label="Relación" title="Relación" onClick={() => setView(view === 'relationship' ? 'chat' : 'relationship')}><BookOpen size={19} /></button>
-          <button className="icon-button" aria-current={view === 'settings' ? 'page' : undefined} aria-label="Ajustes" title="Ajustes" onClick={() => setView(view === 'settings' ? 'chat' : 'settings')}><Settings2 size={20} /></button>
+      <aside className="sidebar">
+        <div className="sidebar-brand"><span className="brand-mark" aria-hidden="true"><MessagesSquare size={16} /></span><strong className="wordmark">AutoChat</strong></div>
+        <nav aria-label={text.workspace}>
+          {navigation.map(({ id, icon: Icon }) => <button key={id} className="nav-button" aria-current={view === id ? 'page' : undefined} onClick={() => setView(id)}>
+            <Icon size={18} aria-hidden="true" />{text[id]}</button>)}
         </nav>
-      </header>
-      {paused && view === 'chat' && <div className="pause-banner"><span>Conversación en pausa</span><button className="text-button" onClick={() => void action(() => window.autochat.pause(false))}>Reanudar</button></div>}
-      {view === 'chat' ? <ChatView snapshot={snapshot} /> : view === 'settings' ? <SettingsView snapshot={snapshot} /> : <RelationshipPanel snapshot={snapshot} />}
+        <button className="nav-button sidebar-pause" aria-label={paused ? text.resume : text.pause} title={paused ? text.resume : text.pause}
+          onClick={() => void action(() => window.autochat.pause(!paused))}>{paused ? <Play size={17} /> : <Pause size={17} />}<span>{paused ? text.resume : text.pause}</span></button>
+      </aside>
+      <div className="desktop-workspace">
+        <header className="topbar">
+          <div className="identity"><div className="avatar" aria-hidden="true">{monogram(settings.name)}</div>
+            <div className="identity-text"><div className="person-name">{settings.name}</div><div className={`presence ${offline || !connected ? 'offline' : ''}`} role="status">{status}</div></div>
+          </div>
+          <div className="workspace-location">{text[view]}</div>
+        </header>
+        {paused && view === 'chat' && <div className="pause-banner"><span>{text.pauseBanner}</span><button className="text-button" onClick={() => void action(() => window.autochat.pause(false))}>{text.resume}</button></div>}
+        {!connected && view === 'chat' && <div className="connection-banner"><div><strong>{text.connectTitle}</strong><p>{text.connectHint}</p></div>
+          <button className="secondary compact" onClick={() => setView('settings')}>{text.openSettings}</button></div>}
+        {view === 'chat' ? <ChatView snapshot={snapshot} /> : view === 'settings' ? <SettingsView snapshot={snapshot} /> : <RelationshipPanel snapshot={snapshot} />}
+      </div>
     </>}
     {(error || alert) && <div className={`toast ${error ? 'error' : ''}`} role={error ? 'alert' : 'status'}><span>{error || alert}</span>
-      <button className="icon-button small" aria-label="Cerrar aviso" onClick={() => { setError(''); setAlert('') }}><X size={17} /></button></div>}
+      <button className="icon-button small" aria-label={text.closeNotice} onClick={() => { setError(''); setAlert('') }}><X size={17} /></button></div>}
   </div>
 }
