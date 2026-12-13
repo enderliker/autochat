@@ -118,6 +118,27 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     expect(draft.mock.calls.length).toBe(calls + 1)
   })
 
+  it('honors natural requests for space in Spanish and English', () => {
+    for (const message of ['no me contactes', 'déjame de escribir', 'no quiero que me escribas', 'please stop texting me', 'I need space']) {
+      const { engine, store } = fixture()
+      engine.send(message)
+      expect(store.state.contactOnHold, message).toBe(true)
+    }
+  })
+
+  it('allows replies but suppresses AI-initiated messages when proactive messages are disabled', async () => {
+    const { engine, store, draft } = fixture()
+    store.settings.proactive = false
+    store.state.greetingPending = false
+    engine.start()
+    await vi.advanceTimersByTimeAsync(2 * DAY)
+    expect(draft).not.toHaveBeenCalled()
+    engine.send('Hola')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(draft).toHaveBeenCalledTimes(1)
+    expect(store.messages.filter(message => message.role === 'assistant')).toHaveLength(1)
+  })
+
   it('respeta una petición explícita de no escribir y descarta impulsos viejos al arrancar', async () => {
     const { engine, store, draft } = fixture()
     store.state.greetingPending = false

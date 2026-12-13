@@ -34,6 +34,11 @@ describe('credenciales', () => {
     expect(settingsPatch(defaults, { apiKey: 'fake-key', model: 'fixture-model' }, false, true)).toEqual({ settings: { ...defaults, model: 'fixture-model' }, key: 'fake-key' })
   })
 
+  it('persists proactive messaging preference independently of provider setup', () => {
+    expect(settingsPatch(defaults, { proactive: false }, false).settings.proactive).toBe(false)
+    expect(settingsPatch({ ...defaults, proactive: false }, { proactive: true }, false).settings.proactive).toBe(true)
+  })
+
   it('persists language changes independently of provider setup', () => {
     const migrated = { ...defaults, onboarded: true }
     expect(settingsPatch(migrated, { language: 'es' }, false).settings).toEqual({ ...migrated, language: 'es' })

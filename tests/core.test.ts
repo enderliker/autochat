@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -183,6 +183,25 @@ describe('almacenamiento', () => {
         expect(statSync(join(directory, 'state.json')).mode & 0o777).toBe(0o600)
         expect(statSync(journal).mode & 0o777).toBe(0o600)
       }
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
+
+  it('preserves valid journal entries around corruption and quarantines malformed state without losing the original bytes', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'autochat-recovery-'))
+    try {
+      const first: Message = { id: 'one', role: 'user', kind: 'user', text: 'first', ts: origin }
+      const last: Message = { id: 'two', role: 'assistant', kind: 'reply', text: 'last', ts: origin + 1 }
+      const journal = join(directory, 'messages.jsonl')
+      writeFileSync(journal, `${JSON.stringify(first)}\nnot-json\n${JSON.stringify(last)}\n`)
+      writeFileSync(join(directory, 'state.json'), JSON.stringify({ schemaVersion: 2, relationship: { block: null }, memory: [] }))
+      const recovered = new Store(directory)
+      expect(recovered.messages.map(message => message.id)).toEqual(['one', 'two'])
+      expect(recovered.state.relationship.block.active).toBe(false)
+      expect(readFileSync(journal, 'utf8')).toContain('"two"')
+      const backups = readdirSync(directory).filter(file => file.includes('.corrupt-'))
+      expect(backups).toHaveLength(2)
+      expect(backups.some(file => file.startsWith('state.json'))).toBe(true)
+      expect(backups.some(file => file.startsWith('messages.jsonl'))).toBe(true)
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 

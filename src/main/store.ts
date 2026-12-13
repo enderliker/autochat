@@ -40,7 +40,7 @@ export type State = {
 
 export const defaults: StoredSettings = {
   schemaVersion: 2, language: 'en', name: 'Vera', gender: 'ella', character: DEFAULT_CHARACTER,
-  provider: 'anthropic', baseUrl: PROVIDERS.anthropic.baseUrl, model: '', credentials: {}, pace: 4, emotion: 'soft', notifications: true, sound: true,
+  provider: 'anthropic', baseUrl: PROVIDERS.anthropic.baseUrl, model: '', credentials: {}, pace: 4, proactive: true, emotion: 'soft', notifications: true, sound: true,
   autostart: false, startMinimized: false, closeToTray: true, onboarded: false,
 }
 
@@ -59,12 +59,46 @@ type LegacyState = Omit<State, 'schemaVersion' | 'memory' | 'blockedTopics' | 't
   schemaVersion: 1; memory: { facts: LegacyMemoryItem[]; episodes: LegacyMemoryItem[] }
 }
 
-function loadVersioned<T extends { schemaVersion: 2 }, Legacy extends { schemaVersion: 1 }>(path: string, fallback: T, migrate: (value: Legacy) => T): { value: T; migrated: boolean } {
+const isRecord = (value: unknown): value is Record<string, any> => Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+
+function validState(value: Record<string, any>): boolean {
+  const relation = value.relationship
+  if (value.schemaVersion !== 1 && value.schemaVersion !== 2) return false
+  if (!isRecord(relation) || !isRecord(relation.block) || !Array.isArray(relation.events) ||
+      !Array.isArray(relation.seenUnanswered) || !Array.isArray(relation.grievances) ||
+      !isRecord(value.memory) || !Array.isArray(value.memory.facts) || !Array.isArray(value.memory.episodes)) return false
+  if (value.schemaVersion === 2 && (!Array.isArray(value.blockedTopics) || !Array.isArray(value.threads) || !Array.isArray(value.pendingIds))) return false
+  const memories = [...value.memory.facts, ...value.memory.episodes]
+  if (value.schemaVersion === 1) return memories.every(item => isRecord(item) && typeof item.id === 'string' &&
+    typeof item.text === 'string' && typeof item.source === 'string' && Number.isFinite(item.ts))
+  if (!memories.every(item => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' &&
+      typeof item.sourceMessageId === 'string' && Number.isFinite(item.ts))) return false
+  return typeof relation.block.active === 'boolean' && relation.events.every(isRecord) &&
+    relation.seenUnanswered.every((entry: unknown) => isRecord(entry) && typeof entry.exchangeId === 'string') &&
+    relation.grievances.every((entry: unknown) => isRecord(entry) && typeof entry.id === 'string') &&
+    value.blockedTopics.every((topic: unknown) => isRecord(topic) && typeof topic.text === 'string' && Array.isArray(topic.sourceMessageIds)) &&
+    value.threads.every((thread: unknown) => isRecord(thread) && typeof thread.id === 'string' && typeof thread.summary === 'string') &&
+    value.pendingIds.every((id: unknown) => typeof id === 'string') &&
+    (value.pending === null || (isRecord(value.pending) && Number.isFinite(value.pending.dueAt) && Number.isInteger(value.pending.attempts)))
+}
+
+function quarantine(path: string): void {
+  if (existsSync(path)) renameSync(path, `${path}.corrupt-${Date.now()}-${randomBytes(3).toString('hex')}`)
+}
+
+function loadVersioned<T extends { schemaVersion: 2 }, Legacy extends { schemaVersion: 1 }>(path: string, fallback: T, migrate: (value: Legacy) => T, validate: (value: Record<string, any>) => boolean): { value: T; migrated: boolean } {
   if (!existsSync(path)) return { value: fallback, migrated: false }
-  const value = JSON.parse(readFileSync(path, 'utf8')) as T | Legacy
-  if (value?.schemaVersion === 2) return { value: { ...fallback, ...value }, migrated: false }
-  if (value?.schemaVersion === 1) return { value: migrate(value), migrated: true }
-  throw new Error('Unsupported data version')
+  let value: unknown
+  try { value = JSON.parse(readFileSync(path, 'utf8')) } catch {
+    quarantine(path)
+    return { value: fallback, migrated: false }
+  }
+  if (!isRecord(value) || !validate(value)) {
+    quarantine(path)
+    return { value: fallback, migrated: false }
+  }
+  if (value.schemaVersion === 2) return { value: { ...fallback, ...value } as T, migrated: false }
+  return { value: migrate(value as Legacy), migrated: true }
 }
 
 function supportedSettings(settings: StoredSettings, development: boolean): StoredSettings {
@@ -115,13 +149,13 @@ export class Store implements ConversationStore {
     const settings = loadVersioned(join(root, 'settings.json'), { ...defaults, credentials: {} }, (previous: LegacySettings): StoredSettings => {
       const { secret, ...fields } = previous
       return { ...defaults, ...fields, schemaVersion: 2, provider: defaults.provider, baseUrl: defaults.baseUrl, model: '', credentials: {} }
-    })
+    }, value => (value.schemaVersion === 1 || value.schemaVersion === 2) && (value.credentials === undefined || isRecord(value.credentials)))
     const initialState = newState()
     const state = loadVersioned(join(root, 'state.json'), initialState, (previous: LegacyState): State => {
       const migrateItem = ({ source, ...item }: LegacyMemoryItem): MemoryItem => ({ ...item, sourceMessageId: source, confidence: null, status: 'active' })
       return { ...initialState, ...previous, schemaVersion: 2,
         memory: { facts: previous.memory.facts.map(migrateItem), episodes: previous.memory.episodes.map(migrateItem) } }
-    })
+    }, validState)
     this.settings = supportedSettings(settings.value, development)
     this.state = state.value
     const legacySilenceBlock = this.state.relationship.block.reason === 'Varios mensajes vistos sin respuesta'
@@ -136,15 +170,20 @@ export class Store implements ConversationStore {
     const text = readFileSync(this.journal, 'utf8')
     const lines = text.split('\n')
     let repaired = false
-    for (const [index, line] of lines.entries()) {
+    const validLines: string[] = []
+    for (const line of lines) {
       if (!line.trim()) continue
-      try { this.replay(JSON.parse(line) as JournalEntry) } catch {
-        if (index !== lines.length - 1) throw new Error('Local chat history is damaged')
-        atomicWrite(this.journal, lines.slice(0, -1).map(entry => `${entry}\n`).join(''))
-        repaired = true
-      }
+      try {
+        const entry: unknown = JSON.parse(line)
+        if (!isRecord(entry) || !this.validJournalEntry(entry)) throw new Error('Invalid journal entry')
+        this.replay(entry as JournalEntry)
+        validLines.push(line)
+      } catch { repaired = true }
     }
-    if (!repaired && lines.at(-1)?.trim()) this.write('\n')
+    if (repaired) {
+      atomicWrite(`${this.journal}.corrupt-${Date.now()}-${randomBytes(3).toString('hex')}`, text)
+      atomicWrite(this.journal, validLines.map(entry => `${entry}\n`).join(''))
+    } else if (lines.at(-1)?.trim()) this.write('\n')
     const latestThreads = new Map(this.messages.filter(message => message.threadId).map(message => [message.threadId, message]))
     for (const thread of this.state.threads) {
       if (thread.status !== 'open') continue
@@ -165,6 +204,13 @@ export class Store implements ConversationStore {
     this.state.pendingIds = [...remaining, ...untracked.map(message => message.id)]
     if (this.state.pendingIds.length === 0) this.state.pending = null
     else if (!this.state.pending || untracked.length) this.state.pending = { dueAt: lastUser?.ts ?? 0, attempts: 0, firstFailureAt: null, failed: false }
+  }
+
+  private validJournalEntry(entry: Record<string, any>): boolean {
+    if ('role' in entry) return typeof entry.id === 'string' && entry.id.length > 0 &&
+      (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string' &&
+      Number.isFinite(entry.ts) && typeof entry.kind === 'string'
+    return typeof entry.id === 'string' && Number.isFinite(entry.readAt)
   }
 
   private replay(entry: JournalEntry): void {

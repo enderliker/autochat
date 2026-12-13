@@ -6,7 +6,7 @@ import { interpolate, strings, useText } from './i18n'
 import { action, useChat } from './store'
 import { Confirm, formatTime, LanguageSelect } from './ui'
 
-type SwitchKey = 'notifications' | 'sound' | 'autostart' | 'startMinimized' | 'closeToTray'
+type SwitchKey = 'notifications' | 'sound' | 'autostart' | 'startMinimized' | 'closeToTray' | 'proactive'
 
 function Switch({ children, checked, change, disabled = false }: { children: ReactNode; checked: boolean; change(value: boolean): void; disabled?: boolean }) {
   return <label className="switch"><span>{children}</span><input type="checkbox" checked={checked} disabled={disabled} onChange={event => change(event.target.checked)} /></label>
@@ -63,6 +63,8 @@ export function SettingsView({ snapshot }: { snapshot: Snapshot }) {
           {switches('autostart')}{switches('startMinimized')}{switches('closeToTray')}
         </section>
         <section><h2>{text.availability}</h2><p>{text.availabilityCopy}</p>
+          {switches('proactive')}
+          <p className="help">{text.proactiveHelp}</p>
           <button type="button" className="secondary" onClick={() => void action(() => window.autochat.pause(!paused))}>
             {paused ? <Play size={16} /> : <Pause size={16} />}{paused ? text.resume : text.pause}</button>
           <div className="availability"><BellOff size={16} /><span>{muteUntil ? interpolate(text.mutedUntil, { time: formatTime(muteUntil, settings.language) }) : text.mute}</span></div>
