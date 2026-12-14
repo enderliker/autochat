@@ -118,11 +118,16 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     expect(draft.mock.calls.length).toBe(calls + 1)
   })
 
-  it('honors natural requests for space in Spanish and English', () => {
-    for (const message of ['no me contactes', 'déjame de escribir', 'no quiero que me escribas', 'please stop texting me', 'I need space']) {
+  it('honors complete requests for space but ignores mentions and unrelated uses', () => {
+    for (const message of ['no me contactes', 'déjame de escribir', 'deja de escribirme', 'no quiero que me escribas', 'please stop texting me', 'I need space']) {
       const { engine, store } = fixture()
       engine.send(message)
       expect(store.state.contactOnHold, message).toBe(true)
+    }
+    for (const message of ['I need space for my new piano', 'the song is called Leave me alone']) {
+      const { engine, store } = fixture()
+      engine.send(message)
+      expect(store.state.contactOnHold, message).toBe(false)
     }
   })
 

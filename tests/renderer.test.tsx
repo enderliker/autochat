@@ -1,4 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+
+const locale = vi.hoisted(() => ({ language: 'en' as 'en' | 'es' }))
+vi.mock('../src/renderer/src/i18n', async importOriginal => {
+  const actual = await importOriginal<typeof import('../src/renderer/src/i18n')>()
+  return { ...actual, useText: () => actual.strings[locale.language] }
+})
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ChatView } from '../src/renderer/src/ChatView'
@@ -16,16 +22,17 @@ function snapshot(language: 'en' | 'es' = 'en'): Snapshot {
 }
 
 describe('renderer essentials', () => {
-  it('renders an accessible transcript and verifies Spanish UI copy is present', () => {
-    const state = snapshot()
-    state.messages = [{ id: 'one', role: 'assistant', kind: 'reply', text: 'Hello', ts: 1 }]
-    useChat.setState({ snapshot: state })
-    const markup = renderToStaticMarkup(createElement(ChatView, { snapshot: state }))
-    expect(markup).toContain('role="log"')
-    expect(markup).toContain('aria-label="Write to Vera…"')
-    expect(markup).toContain('Enter to send')
-    expect(strings.es.messagePlaceholder).toContain('Escríbele a {name}')
-    expect(strings.es.enterHint).toContain('Mayús+Enter')
+  it('renders the accessible chat composer in Spanish', () => {
+    const state = snapshot('es')
+    state.messages = [{ id: 'one', role: 'assistant', kind: 'reply', text: 'Hola', ts: 1 }]
+    locale.language = 'es'
+    try {
+      const markup = renderToStaticMarkup(createElement(ChatView, { snapshot: state }))
+      expect(markup).toContain('role="log"')
+      expect(markup).toContain('aria-label="Escríbele a Vera…"')
+      expect(markup).toContain('Enter para enviar')
+      expect(strings.es.messagePlaceholder).toContain('Escríbele a {name}')
+    } finally { locale.language = 'en' }
   })
 
   it('renders messages as text in the transcript, not as markup', () => {

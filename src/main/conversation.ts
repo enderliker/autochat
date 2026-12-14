@@ -21,7 +21,12 @@ type Effects = {
   connected(): boolean
 }
 
-const explicitlyAskedForSpace = /\b(?:no me (?:escribas|mandes mensajes|vuelvas a escribir|contactes)|dejame en paz|dejame de escribir|no quiero que me escribas|do not (?:contact|message|text) me|don.t (?:contact|message|text) me|stop (?:contacting|messaging|texting|writing to) me|leave me alone|give me space|i need space)\b/iu
+const spaceRequestSentence = /^(?:(?:please|por favor)[, ]+)?(?:no me (?:escribas(?: mas)?|mandes mensajes|vuelvas a escribir|contactes)|dejame (?:en paz|de escribir)|deja de escribirme|no quiero que me escribas|do not (?:contact|message|text|write to) me|don['’]?t (?:contact|message|text|write to) me|stop (?:contacting|messaging|texting|writing to) me|leave me alone|give me space|i need space)(?:[, ]+(?:please|por favor))?$/u
+
+function explicitlyAskedForSpace(text: string): boolean {
+  const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  return normalized.split(/[.!?;]+/u).some(sentence => spaceRequestSentence.test(sentence.trim()))
+}
 
 export class Conversation {
   typing = false
@@ -106,7 +111,7 @@ export class Conversation {
     const gap = now - (lastAssistant?.ts ?? now)
     this.state.engagement = this.state.engagement * 0.8 + (gap < HOUR ? 0.9 : gap < DAY ? 0.65 : 0.46) * 0.2
     this.state.lastUserAt = now
-    this.state.contactOnHold = explicitlyAskedForSpace.test(text.normalize('NFD').replace(/\p{M}/gu, ''))
+    this.state.contactOnHold = explicitlyAskedForSpace(text)
     this.state.followupAt = null
     this.state.withdrawalAt = null
     this.relation.seenUnanswered = []

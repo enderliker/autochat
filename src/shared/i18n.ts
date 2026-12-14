@@ -34,11 +34,13 @@ export const languageOf = (value: unknown): Language => value === 'es' ? 'es' : 
 export const desktopText = {
   en: {
     startupTitle: 'AutoChat could not start', startupMessage: 'Check access to the local AutoChat data directory and try again.',
+    recoveredTitle: 'Some local data was damaged', recoveredMessage: 'AutoChat recovered what it could and is keeping a backup of the damaged data.', recoveredDetail: 'Review your memories, blocked topics, and conversation settings before continuing.',
     exportTitle: 'Export conversation', open: 'Open AutoChat', mute: 'Mute for 1 hour', unmute: 'Unmute notifications',
     pause: 'Pause conversation', resume: 'Resume conversation', quit: 'Quit AutoChat', unread: 'unread',
   },
   es: {
     startupTitle: 'AutoChat no pudo arrancar', startupMessage: 'Revisa el acceso a los datos locales de AutoChat e inténtalo de nuevo.',
+    recoveredTitle: 'Algunos datos locales estaban dañados', recoveredMessage: 'AutoChat recuperó lo que pudo y guardó una copia de los datos dañados.', recoveredDetail: 'Revisa tus recuerdos, temas bloqueados y ajustes de conversación antes de continuar.',
     exportTitle: 'Exportar conversación', open: 'Abrir AutoChat', mute: 'Silenciar durante 1 hora', unmute: 'Reactivar avisos',
     pause: 'Pausar conversación', resume: 'Reanudar conversación', quit: 'Salir de AutoChat', unread: 'sin leer',
   },

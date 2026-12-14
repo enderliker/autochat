@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { languageOf } from '../shared/i18n'
 import { isModelId } from '../shared/providerUrl'
@@ -67,40 +67,81 @@ function validState(value: Record<string, any>): boolean {
   if (!isRecord(relation) || !isRecord(relation.block) || !Array.isArray(relation.events) ||
       !Array.isArray(relation.seenUnanswered) || !Array.isArray(relation.grievances) ||
       !isRecord(value.memory) || !Array.isArray(value.memory.facts) || !Array.isArray(value.memory.episodes)) return false
-  if (value.schemaVersion === 2 && (!Array.isArray(value.blockedTopics) || !Array.isArray(value.threads) || !Array.isArray(value.pendingIds))) return false
   const memories = [...value.memory.facts, ...value.memory.episodes]
-  if (value.schemaVersion === 1) return memories.every(item => isRecord(item) && typeof item.id === 'string' &&
+  if (value.schemaVersion === 1) return memories.every((item: unknown) => isRecord(item) && typeof item.id === 'string' &&
     typeof item.text === 'string' && typeof item.source === 'string' && Number.isFinite(item.ts))
-  if (!memories.every(item => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' &&
-      typeof item.sourceMessageId === 'string' && Number.isFinite(item.ts))) return false
-  return typeof relation.block.active === 'boolean' && relation.events.every(isRecord) &&
-    relation.seenUnanswered.every((entry: unknown) => isRecord(entry) && typeof entry.exchangeId === 'string') &&
-    relation.grievances.every((entry: unknown) => isRecord(entry) && typeof entry.id === 'string') &&
-    value.blockedTopics.every((topic: unknown) => isRecord(topic) && typeof topic.text === 'string' && Array.isArray(topic.sourceMessageIds)) &&
-    value.threads.every((thread: unknown) => isRecord(thread) && typeof thread.id === 'string' && typeof thread.summary === 'string') &&
-    value.pendingIds.every((id: unknown) => typeof id === 'string') &&
-    (value.pending === null || (isRecord(value.pending) && Number.isFinite(value.pending.dueAt) && Number.isInteger(value.pending.attempts)))
+  return typeof relation.block.active === 'boolean' && ['affection', 'trust', 'hurt', 'mood'].every(key => Number.isFinite(relation[key])) &&
+    ['timestamp', 'relationAt', 'seed', 'lastInitiativeAt', 'lastBlockedReplyAt', 'lastApologyAttemptAt', 'lastUserAt', 'unreadInitiatives', 'energy', 'engagement'].every(key => Number.isFinite(value[key])) &&
+    ['paused', 'contactOnHold', 'greetingPending'].every(key => typeof value[key] === 'boolean') &&
+    ['muteUntil', 'nextImpulseAt', 'followupAt', 'withdrawalAt'].every(key => value[key] === null || Number.isFinite(value[key])) &&
+    relation.events.every((item: unknown) => isRecord(item) && Number.isFinite(item.ts) && ['seen_unanswered', 'hostile', 'blocked', 'repaired', 'withdrawal'].includes(item.kind)) &&
+    relation.seenUnanswered.every((item: unknown) => isRecord(item) && typeof item.exchangeId === 'string' && Number.isFinite(item.seenAt) && (item.dueAt === null || Number.isFinite(item.dueAt)) && Number.isInteger(item.nudges) && typeof item.recorded === 'boolean') &&
+    relation.grievances.every((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.summary === 'string' && Number.isFinite(item.intensity) && typeof item.resolved === 'boolean') &&
+    memories.every((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' && typeof item.sourceMessageId === 'string' && Number.isFinite(item.ts) && Number.isFinite(item.lastUsedAt) && ['active', 'blocked'].includes(item.status) && (item.confidence === null || Number.isFinite(item.confidence))) &&
+    Array.isArray(value.blockedTopics) && value.blockedTopics.every((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' && Array.isArray(item.sourceMessageIds) && item.sourceMessageIds.every((id: unknown) => typeof id === 'string')) &&
+    Array.isArray(value.threads) && value.threads.every((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.summary === 'string' && typeof item.sourceMessageId === 'string' && typeof item.evidence === 'string' && Number.isFinite(item.createdAt) && ['open', 'closed', 'dropped'].includes(item.status)) &&
+    Array.isArray(value.pendingIds) && value.pendingIds.every((id: unknown) => typeof id === 'string') &&
+    (value.pending === null || (isRecord(value.pending) && Number.isFinite(value.pending.dueAt) && Number.isInteger(value.pending.attempts) && typeof value.pending.failed === 'boolean' && (value.pending.firstFailureAt === null || Number.isFinite(value.pending.firstFailureAt))))
 }
 
 function quarantine(path: string): void {
   if (existsSync(path)) renameSync(path, `${path}.corrupt-${Date.now()}-${randomBytes(3).toString('hex')}`)
 }
 
-function loadVersioned<T extends { schemaVersion: 2 }, Legacy extends { schemaVersion: 1 }>(path: string, fallback: T, migrate: (value: Legacy) => T, validate: (value: Record<string, any>) => boolean): { value: T; migrated: boolean } {
-  if (!existsSync(path)) return { value: fallback, migrated: false }
+function recoverState(value: Record<string, any>, fallback: State): State {
+  const recovered: State = { ...fallback, ...value, schemaVersion: 2 }
+  const source = isRecord(value.relationship) ? value.relationship : {}
+  const relation = { ...fallback.relationship, ...source }
+  relation.block = isRecord(source.block) && typeof source.block.active === 'boolean'
+    ? { ...fallback.relationship.block, ...source.block }
+    : { active: true, reason: 'recovered_state' }
+  relation.events = Array.isArray(source.events) ? source.events.filter((item: unknown) => isRecord(item) && Number.isFinite(item.ts) && ['seen_unanswered', 'hostile', 'blocked', 'repaired', 'withdrawal'].includes(item.kind)) : []
+  relation.seenUnanswered = Array.isArray(source.seenUnanswered) ? source.seenUnanswered.filter((item: unknown) => isRecord(item) && typeof item.exchangeId === 'string' && Number.isFinite(item.seenAt) && (item.dueAt === null || Number.isFinite(item.dueAt)) && Number.isInteger(item.nudges) && typeof item.recorded === 'boolean') : []
+  relation.grievances = Array.isArray(source.grievances) ? source.grievances.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && Number.isFinite(item.ts) && typeof item.summary === 'string' && Number.isFinite(item.intensity) && typeof item.resolved === 'boolean') : []
+  for (const key of ['affection', 'trust', 'hurt', 'mood'] as const) if (!Number.isFinite(source[key])) relation[key] = fallback.relationship[key]
+  recovered.relationship = relation
+  const memory = isRecord(value.memory) ? value.memory : {}
+  const cleanMemory = (items: unknown) => Array.isArray(items) ? items.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' && typeof item.sourceMessageId === 'string' && Number.isFinite(item.ts) && Number.isFinite(item.lastUsedAt) && ['active', 'blocked'].includes(item.status) && (item.confidence === null || Number.isFinite(item.confidence))) : []
+  recovered.memory = { facts: cleanMemory(memory.facts), episodes: cleanMemory(memory.episodes) }
+  recovered.blockedTopics = Array.isArray(value.blockedTopics) ? value.blockedTopics.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' && Array.isArray(item.sourceMessageIds)) : []
+  recovered.threads = Array.isArray(value.threads) ? value.threads.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.summary === 'string' && typeof item.sourceMessageId === 'string' && typeof item.evidence === 'string' && Number.isFinite(item.createdAt) && ['open', 'closed', 'dropped'].includes(item.status)) : []
+  recovered.pendingIds = Array.isArray(value.pendingIds) ? value.pendingIds.filter((id: unknown) => typeof id === 'string') : []
+  recovered.pending = isRecord(value.pending) && Number.isFinite(value.pending.dueAt) && Number.isInteger(value.pending.attempts) &&
+    typeof value.pending.failed === 'boolean' && (value.pending.firstFailureAt === null || Number.isFinite(value.pending.firstFailureAt))
+    ? value.pending as Pending : null
+  const booleanFields = ['paused', 'contactOnHold'] as const
+  for (const key of booleanFields) recovered[key] = typeof value[key] === 'boolean' ? value[key] : key === 'contactOnHold'
+  recovered.greetingPending = typeof value.greetingPending === 'boolean' ? value.greetingPending : false
+  for (const key of ['timestamp', 'relationAt', 'lastInitiativeAt', 'lastBlockedReplyAt', 'lastApologyAttemptAt', 'lastUserAt', 'unreadInitiatives', 'energy', 'engagement'] as const) {
+    if (!Number.isFinite(value[key])) recovered[key] = fallback[key]
+  }
+  if (!Number.isInteger(value.seed)) recovered.seed = fallback.seed
+  for (const key of ['muteUntil', 'nextImpulseAt', 'followupAt', 'withdrawalAt'] as const) if (value[key] !== null && !Number.isFinite(value[key])) recovered[key] = null
+  return recovered
+}
+
+function loadVersioned<T extends { schemaVersion: 2 }, Legacy extends { schemaVersion: 1 }>(path: string, fallback: T, migrate: (value: Legacy) => T, validate: (value: Record<string, any>) => boolean, recover?: (value: Record<string, any>, fallback: T) => T): { value: T; migrated: boolean; recovered: boolean } {
+  if (!existsSync(path)) return { value: fallback, migrated: false, recovered: false }
   let value: unknown
   try { value = JSON.parse(readFileSync(path, 'utf8')) } catch {
     quarantine(path)
-    return { value: fallback, migrated: false }
+    return { value: recover ? recover({}, fallback) : fallback, migrated: false, recovered: true }
   }
-  if (!isRecord(value) || !validate(value)) {
+  if (!isRecord(value)) {
     quarantine(path)
-    return { value: fallback, migrated: false }
+    return { value: recover ? recover({}, fallback) : fallback, migrated: false, recovered: true }
   }
-  if (value.schemaVersion === 2) return { value: { ...fallback, ...value } as T, migrated: false }
-  return { value: migrate(value as Legacy), migrated: true }
+  if (value.schemaVersion === 2 && !validate(value) && recover) {
+    quarantine(path)
+    return { value: recover(value, fallback), migrated: false, recovered: true }
+  }
+  if (!validate(value)) {
+    quarantine(path)
+    return { value: recover ? recover({}, fallback) : fallback, migrated: false, recovered: true }
+  }
+  if (value.schemaVersion === 2) return { value: { ...fallback, ...value } as T, migrated: false, recovered: false }
+  return { value: migrate(value as Legacy), migrated: true, recovered: false }
 }
-
 function supportedSettings(settings: StoredSettings, development: boolean): StoredSettings {
   const provider = isProvider(settings.provider) ? settings.provider : defaults.provider
   const credentials: StoredSettings['credentials'] = {}
@@ -138,6 +179,7 @@ export class Store implements ConversationStore {
   settings: StoredSettings
   state: State
   messages: Message[] = []
+  recoveredData = false
   private index = new Map<string, Message>()
   private journal: string
   private logDir: string
@@ -155,14 +197,15 @@ export class Store implements ConversationStore {
       const migrateItem = ({ source, ...item }: LegacyMemoryItem): MemoryItem => ({ ...item, sourceMessageId: source, confidence: null, status: 'active' })
       return { ...initialState, ...previous, schemaVersion: 2,
         memory: { facts: previous.memory.facts.map(migrateItem), episodes: previous.memory.episodes.map(migrateItem) } }
-    }, validState)
+    }, validState, recoverState)
     this.settings = supportedSettings(settings.value, development)
     this.state = state.value
+    this.recoveredData = settings.recovered || state.recovered
     const legacySilenceBlock = this.state.relationship.block.reason === 'Varios mensajes vistos sin respuesta'
     if (legacySilenceBlock) this.state.relationship.block = { active: false }
     this.loadHistory()
-    if (settings.migrated || JSON.stringify(settings.value) !== JSON.stringify(this.settings)) this.saveSettings(this.settings)
-    if (state.migrated || legacySilenceBlock) this.saveState()
+    if (settings.migrated || settings.recovered || JSON.stringify(settings.value) !== JSON.stringify(this.settings)) this.saveSettings(this.settings)
+    if (state.migrated || state.recovered || legacySilenceBlock) this.saveState()
   }
 
   private loadHistory(): void {
@@ -183,6 +226,7 @@ export class Store implements ConversationStore {
     if (repaired) {
       atomicWrite(`${this.journal}.corrupt-${Date.now()}-${randomBytes(3).toString('hex')}`, text)
       atomicWrite(this.journal, validLines.map(entry => `${entry}\n`).join(''))
+      this.recoveredData = true
     } else if (lines.at(-1)?.trim()) this.write('\n')
     const latestThreads = new Map(this.messages.filter(message => message.threadId).map(message => [message.threadId, message]))
     for (const thread of this.state.threads) {
@@ -208,8 +252,7 @@ export class Store implements ConversationStore {
 
   private validJournalEntry(entry: Record<string, any>): boolean {
     if ('role' in entry) return typeof entry.id === 'string' && entry.id.length > 0 &&
-      (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string' &&
-      Number.isFinite(entry.ts) && typeof entry.kind === 'string'
+      (entry.role === 'user' || entry.role === 'assistant') && typeof entry.text === 'string' && Number.isFinite(entry.ts) && typeof entry.kind === 'string'
     return typeof entry.id === 'string' && Number.isFinite(entry.readAt)
   }
 
@@ -250,6 +293,9 @@ export class Store implements ConversationStore {
   }
 
   clear(): void {
+    for (const file of readdirSync(this.root)) {
+      if (/^(?:messages\.jsonl|settings\.json|state\.json)\.corrupt-/u.test(file)) rmSync(join(this.root, file), { force: true })
+    }
     rmSync(this.journal, { force: true })
     rmSync(this.logDir, { recursive: true, force: true })
     this.messages = []
@@ -257,5 +303,6 @@ export class Store implements ConversationStore {
     this.state = newState()
     this.saveState()
     this.saveSettings({ ...defaults })
+    this.recoveredData = false
   }
 }
