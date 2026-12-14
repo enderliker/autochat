@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { DAY, HOUR, MAX_MESSAGE, MINUTE, type Kind, type Message } from '../shared/types'
+import { DAY, HOUR, MAX_MESSAGE, MINUTE, type ConnectionError, type Kind, type Message } from '../shared/types'
 import { appError } from '../shared/i18n'
 import { bubbles, chatLanguage, readingDelay, typingDelay } from './humanize'
 import { remember } from './memory'
@@ -22,6 +22,14 @@ type Effects = {
 }
 
 const spaceRequestPhrase = /\b(?:ya no me (?:escribas|mandes mensajes)|no me (?:escribas|mandes mensajes|vuelvas a escribir|contactes)|dejame (?:en paz|de escribir)|deja de escribirme|no quiero que me escribas|do not (?:contact|message|text|write to) me|don['’]?t (?:contact|message|text|write to) me|stop (?:contacting|messaging|texting|writing to) me|leave me alone|give me space|i need space(?!\s+(?:for|on)\b))\b/iu
+const interruptionReasons = new Set<ConnectionError>(['ollamaNotRunning', 'ollamaModelNotFound', 'ollamaTimeout'])
+
+function interruptionReason(error: unknown): ConnectionError | null {
+  if (!(error instanceof Error)) return null
+  const reason = (error as Error & { reason?: unknown }).reason
+  return typeof reason === 'string' && interruptionReasons.has(reason as ConnectionError) ? reason as ConnectionError : null
+}
+
 const quotedText = /"[^"\r\n]*"|“[^”\r\n]*”|‘[^’\r\n]*’|(?<![\p{L}\p{N}])'[^'\r\n]*'/gu
 
 function explicitlyAskedForSpace(text: string): boolean {
@@ -33,6 +41,7 @@ function explicitlyAskedForSpace(text: string): boolean {
 export class Conversation {
   typing = false
   offline = false
+  interrupted: ConnectionError | null = null
   private visible = false
   private timer?: ReturnType<typeof setTimeout>
   private job?: { abort: AbortController; proactive: boolean; threadId?: string }
@@ -72,7 +81,7 @@ export class Conversation {
   settingsChanged(): void {
     this.job?.abort.abort()
     this.setTyping(false)
-    this.offline = false
+    this.online()
     if (!this.state.greetingPending || !this.store.settings.proactive) this.state.nextImpulseAt = null
     if (this.store.settings.emotion !== 'realistic' && this.relation.block.active) repair(this.relation, this.now)
     if (this.store.settings.emotion === 'off') this.relation.hurt = 0
@@ -376,12 +385,12 @@ export class Conversation {
   private async askThread(thread: PendingThread, signal: AbortSignal): Promise<void> {
     const kind = thread.askedAt === undefined ? 'thread' : 'thread-followup'
     let draft: Draft
-    try { draft = await this.request(kind, signal, undefined, this.store.messages, [], thread) } catch {
-      if (!signal.aborted) { this.offline = true; thread.dueAt = this.now + HOUR }
+    try { draft = await this.request(kind, signal, undefined, this.store.messages, [], thread) } catch (error) {
+      if (!signal.aborted) { this.fail(error); thread.dueAt = this.now + HOUR }
       return
     }
     if (signal.aborted || this.threadDue(thread) > this.now) return
-    this.offline = false
+    this.online()
     const topics = [...this.state.blockedTopics, ...deferredTopics(this.state.threads, this.now, thread)]
     const text = draft.send ? draft.messages.find(line => !isBlocked(topics, line)) : undefined
     if (!text) { finishThread(thread, kind === 'thread' ? 'dropped' : 'closed'); return }
@@ -403,9 +412,9 @@ export class Conversation {
       burst ? 'A second bubble is fine if it adds a genuinely separate thought.' : '']
       .filter(Boolean).join(' ')
     let draft: Draft
-    try { draft = await this.request(kind, signal, context) } catch {
+    try { draft = await this.request(kind, signal, context) } catch (error) {
       if (!signal.aborted) {
-        this.offline = true
+        this.fail(error)
         const retryAt = this.now + between(this.random, 15, 45) * MINUTE
         this.state.nextImpulseAt = kind === 'opening' || kind === 'initiative' ? retryAt : Math.max(retryAt, this.state.nextImpulseAt ?? 0)
         if (kind === 'opening') this.state.greetingPending = true
@@ -413,7 +422,7 @@ export class Conversation {
       return false
     }
     if (signal.aborted) return false
-    this.offline = false
+    this.online()
     if ((!draft.send && kind !== 'opening') || this.relation.block.active || this.state.contactOnHold) return false
     const topics = [...this.state.blockedTopics, ...deferredTopics(this.state.threads, this.now)]
     const lines = (draft.send ? draft.messages : [this.store.settings.language === 'es' ? 'Hola :)' : 'Hey :)']).filter(line => !isBlocked(topics, line))
@@ -461,9 +470,9 @@ export class Conversation {
     }
     let draft: Draft
     const stale = this.resumed || this.absence
-    try { draft = await this.request(intent, signal, stale ? 'The conversation is resuming. Respond to what was said; do not invent a reason for the gap.' : undefined, history, sources) } catch {
+    try { draft = await this.request(intent, signal, stale ? 'The conversation is resuming. Respond to what was said; do not invent a reason for the gap.' : undefined, history, sources) } catch (error) {
       if (signal.aborted) return
-      this.offline = true
+      this.fail(error)
       if (intent === 'apology' && local.apology) repair(this.relation, this.now)
       if (intent === 'blocked') { this.finish(ids); return }
       if (this.state.pending !== pending) return
@@ -475,7 +484,7 @@ export class Conversation {
       return
     }
     if (signal.aborted) return
-    this.offline = false
+    this.online()
     this.resumed = false
     this.absence = false
     if (intent === 'apology' && draft.sentiment === 'apologetic') { repair(this.relation, this.now); fixedRepair = true }
@@ -539,6 +548,16 @@ export class Conversation {
       count++
     }
     return count
+  }
+
+  private fail(error?: unknown): void {
+    this.offline = true
+    this.interrupted = interruptionReason(error)
+  }
+
+  private online(): void {
+    this.offline = false
+    this.interrupted = null
   }
 
   private setTyping(value: boolean): void {

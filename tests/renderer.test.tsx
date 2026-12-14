@@ -7,18 +7,19 @@ vi.mock('../src/renderer/src/i18n', async importOriginal => {
 })
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { presenceStatus } from '../src/renderer/src/App'
 import { ChatView } from '../src/renderer/src/ChatView'
-import { ConnectionFields, useConnection } from '../src/renderer/src/ConnectionFields'
+import { ConnectionFields, nextConnectionFields, useConnection, type RememberedEndpoints } from '../src/renderer/src/ConnectionFields'
 import { strings } from '../src/renderer/src/i18n'
 import { useChat } from '../src/renderer/src/store'
 import { defaults } from '../src/main/store'
-import { PROVIDERS, type SettingsView, type Snapshot } from '../src/shared/types'
+import { PROVIDERS, type ProviderId, type SettingsView, type Snapshot } from '../src/shared/types'
 
 function snapshot(language: 'en' | 'es' = 'en'): Snapshot {
   return {
     settings: { ...defaults, language, keyStorage: {}, allowLocalEndpoint: false }, messages: [],
     relationship: { phase: 'warm', block: { active: false }, events: [], grievances: [], memory: { facts: [], episodes: [] }, blockedTopics: [], threads: [] },
-    typing: false, offline: false, connected: true, paused: false, muteUntil: null, nextImpulseAt: null, retryMessageId: null,
+    typing: false, offline: false, interrupted: null, connected: true, paused: false, muteUntil: null, nextImpulseAt: null, retryMessageId: null,
   }
 }
 
@@ -62,5 +63,26 @@ describe('renderer essentials', () => {
     const openai = renderToStaticMarkup(<Connection settings={{ ...settings, provider: 'openai-chat', baseUrl: PROVIDERS['openai-chat'].baseUrl }} />)
     expect(openai).toContain('API key')
     expect(openai).toContain('type="password"')
+  })
+
+  it('remembers a custom Ollama URL when switching providers without storing a credential', () => {
+    const remembered: RememberedEndpoints = new Map()
+    const saved = { provider: 'openai-chat' as ProviderId, baseUrl: PROVIDERS['openai-chat'].baseUrl, model: 'fixture-model' }
+    const current = { provider: 'ollama' as ProviderId, baseUrl: 'http://127.0.0.1:11500', model: 'llama3.2:latest' }
+    const openai = nextConnectionFields(current, saved, 'openai-chat', remembered, {})
+    expect(openai).toEqual({ provider: 'openai-chat', baseUrl: PROVIDERS['openai-chat'].baseUrl, model: 'fixture-model' })
+    const back = nextConnectionFields(openai, saved, 'ollama', remembered, {})
+    expect(back).toEqual({ provider: 'ollama', baseUrl: 'http://127.0.0.1:11500', model: '' })
+    const unchanged = { provider: 'ollama' as ProviderId, baseUrl: 'http://127.0.0.1:11434', model: 'llama3.2:latest' }
+    expect(nextConnectionFields(unchanged, { ...unchanged, provider: 'ollama', baseUrl: 'http://127.0.0.1:11434' }, 'ollama', remembered, {})).toMatchObject(unchanged)
+  })
+
+  it('shows the Ollama interruption reason in the chat status', () => {
+    const state = { paused: false, connected: true, offline: true, interrupted: 'ollamaNotRunning' as const }
+    expect(presenceStatus(strings.en, state, false, 'chat')).toBe(strings.en.ollamaNotRunning)
+    expect(presenceStatus(strings.es, state, false, 'chat')).toBe(strings.es.ollamaNotRunning)
+    expect(presenceStatus(strings.en, { ...state, interrupted: 'ollamaTimeout' }, false, 'chat')).toBe(strings.en.ollamaTimeout)
+    expect(presenceStatus(strings.en, { ...state, interrupted: null }, false, 'chat')).toBe(strings.en.offline)
+    expect(presenceStatus(strings.en, { ...state, offline: false, interrupted: null }, true, 'chat')).toBe(strings.en.typing)
   })
 })

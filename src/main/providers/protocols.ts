@@ -8,7 +8,7 @@ type WireResponse = {
   choices?: { message?: { content?: string } }[]
   output?: { type?: string; content?: ContentPart[] }[]
   usage?: { input_tokens?: number; output_tokens?: number; prompt_tokens?: number; completion_tokens?: number }
-  message?: { content?: string }
+  message?: { content?: string; thinking?: string }
   prompt_eval_count?: number
   eval_count?: number
 }
@@ -17,7 +17,7 @@ type Protocol = {
   resource: string
   headers(key: string): Record<string, string>
   body(model: string, system: string | undefined, turns: Turn[], limit: number, test?: boolean, omitThink?: boolean): unknown
-  read(response: WireResponse): { text: string; tokens: Tokens }
+  read(response: WireResponse): { text: string; tokens: Tokens; thinking?: string }
 }
 
 const bearer = (key: string) => ({ authorization: `Bearer ${key}` })
@@ -27,14 +27,23 @@ const textParts = (parts: ContentPart[] | undefined, type: string) => Array.isAr
 
 export const OLLAMA_NUM_CTX = 8192
 export const OLLAMA_TIMEOUT_MS = 300_000
+export const OLLAMA_EXTENDED_PREDICT = 4096
+export const OLLAMA_KEEP_ALIVE = '30m'
+const CHARACTERS_PER_TOKEN = 3
+const MESSAGE_OVERHEAD_TOKENS = 8
+const JSON_WRAPPER_TOKENS = 24
 
-const estimateTokens = (text: string) => Math.ceil(text.length / 4)
+const estimateText = (text: string) => Math.ceil(text.length / CHARACTERS_PER_TOKEN)
+
+export function estimateOllamaTokens(system: string | undefined, turns: Turn[]): number {
+  const systemTokens = system ? estimateText(system) + MESSAGE_OVERHEAD_TOKENS : 0
+  return turns.reduce((sum, turn) => sum + estimateText(turn.content) + MESSAGE_OVERHEAD_TOKENS + (turn.role === 'user' ? JSON_WRAPPER_TOKENS : 0), systemTokens)
+}
 
 export function trimOllamaTurns(system: string | undefined, turns: Turn[], limit: number): Turn[] {
   const budget = OLLAMA_NUM_CTX - limit
   const kept = [...turns]
-  const total = () => estimateTokens(system ?? '') + kept.reduce((sum, turn) => sum + estimateTokens(turn.content), 0)
-  while (kept.length > 2 && total() > budget) kept.shift()
+  while (kept.length > 2 && estimateOllamaTokens(system, kept) > budget) kept.shift()
   return kept
 }
 
@@ -65,10 +74,11 @@ export const protocols: Record<ProviderId, Protocol> = {
     body: (model, system, turns, limit, test = false, omitThink = false) => {
       const kept = trimOllamaTurns(system, turns, limit)
       const messages = system ? [{ role: 'system', content: system }, ...kept] : kept
-      return { model, messages, stream: false, ...(test ? {} : { format: 'json' }), ...(omitThink ? {} : { think: false }),
+      return { model, messages, stream: false, keep_alive: OLLAMA_KEEP_ALIVE, ...(test ? {} : { format: 'json' }), ...(omitThink ? {} : { think: false }),
         options: { num_ctx: OLLAMA_NUM_CTX, num_predict: limit } }
     },
     read: response => ({ text: typeof response?.message?.content === 'string' ? response.message.content : '',
+      thinking: typeof response?.message?.thinking === 'string' ? response.message.thinking : undefined,
       tokens: { input: count(response?.prompt_eval_count), output: count(response?.eval_count) } }),
   },
 }

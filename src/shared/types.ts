@@ -89,6 +89,7 @@ export type Snapshot = {
   relationship: PublicRelationship
   typing: boolean
   offline: boolean
+  interrupted: ConnectionError | null
   connected: boolean
   paused: boolean
   muteUntil: number | null

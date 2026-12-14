@@ -9,7 +9,7 @@ export function normalizeBaseUrl(provider: ProviderId, value: unknown, developme
   let url: URL
   try { url = new URL(value.trim()) } catch { throw invalid() }
   const ollama = provider === 'ollama'
-  const loopback = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(url.hostname)
+  const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   const local = url.protocol === 'http:' && ((development && url.hostname === 'localhost') || (ollama && loopback))
   if (url.protocol !== 'https:' && !local) throw invalid()
   if (url.username || url.password || /^[^/]+\/\/[^/]*@/u.test(value.trim())) throw invalid()

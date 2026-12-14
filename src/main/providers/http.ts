@@ -27,3 +27,21 @@ export async function readJsonBounded<T = unknown>(response: Response, maximumBy
     reader.releaseLock()
   }
 }
+
+export async function readTextBounded(response: Response, maximumBytes: number): Promise<string> {
+  if (!response.body) return ''
+  const reader = response.body.getReader()
+  const decoder = new TextDecoder()
+  let size = 0
+  let text = ''
+  try {
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maximumBytes) { await reader.cancel(); break }
+      text += decoder.decode(value, { stream: true })
+    }
+    return text + decoder.decode()
+  } catch { return '' } finally { reader.releaseLock() }
+}

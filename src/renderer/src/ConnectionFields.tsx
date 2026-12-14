@@ -3,6 +3,24 @@ import { normalizeBaseUrl } from '../../shared/providerUrl'
 import { PROVIDERS, type ConnectionResult, type ModelListResult, type ProviderId, type SettingsView } from '../../shared/types'
 import { useText } from './i18n'
 
+export type RememberedEndpoints = Map<ProviderId, string>
+
+const rememberedEndpoints: RememberedEndpoints = new Map()
+
+export function baseUrlFor(provider: ProviderId, remembered: RememberedEndpoints, keyStorage: SettingsView['keyStorage']): string {
+  return remembered.get(provider) ?? keyStorage[provider]?.baseUrl ?? PROVIDERS[provider].baseUrl
+}
+
+export function nextConnectionFields(
+  current: { provider: ProviderId; baseUrl: string; model: string },
+  saved: Pick<SettingsView, 'provider' | 'baseUrl' | 'model'>,
+  next: ProviderId, remembered: RememberedEndpoints, keyStorage: SettingsView['keyStorage'],
+) {
+  remembered.set(current.provider, current.baseUrl)
+  if (next === saved.provider) return { provider: next, baseUrl: saved.baseUrl, model: saved.model }
+  return { provider: next, baseUrl: baseUrlFor(next, remembered, keyStorage), model: '' }
+}
+
 export function useConnection(settings: SettingsView) {
   const [config, setConfig] = useState({ provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model })
   const [apiKey, setKey] = useState('')
@@ -31,14 +49,14 @@ export function useConnection(settings: SettingsView) {
   }, [base, canList, enteredKey, provider])
 
   function change(next: Partial<typeof config>) {
+    if (next.baseUrl !== undefined) rememberedEndpoints.set(config.provider, next.baseUrl)
     setConfig(previous => ({ ...previous, ...next }))
     setStatus(null)
     if (next.provider !== undefined || next.baseUrl !== undefined) { setCatalog(null); setKey('') }
   }
 
   function select(provider: ProviderId) {
-    change(provider === settings.provider ? { provider, baseUrl: settings.baseUrl, model: settings.model }
-      : { provider, baseUrl: settings.keyStorage[provider]?.baseUrl ?? PROVIDERS[provider].baseUrl, model: '' })
+    change(nextConnectionFields(config, settings, provider, rememberedEndpoints, settings.keyStorage))
   }
 
   return {
@@ -49,6 +67,7 @@ export function useConnection(settings: SettingsView) {
     changed: config.provider !== settings.provider || config.baseUrl !== settings.baseUrl || config.model !== settings.model || (!ollama && Boolean(apiKey.trim())),
     ready: ollama ? Boolean(config.model.trim() && base) : Boolean(config.model.trim() && base && (apiKey.trim() || keyStatus === 'encrypted')),
     clear() {
+      rememberedEndpoints.set(config.provider, base || config.baseUrl)
       setConfig(previous => ({ ...previous,
         baseUrl: base || previous.baseUrl,
         model: previous.model.trim(),

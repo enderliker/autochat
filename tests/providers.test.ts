@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '../src/main/providers'
 import { apiEndpoint, normalizeBaseUrl } from '../src/main/providers/config'
 import { listModels } from '../src/main/providers/models'
-import { OLLAMA_NUM_CTX, protocols as protocolTable, trimOllamaTurns } from '../src/main/providers/protocols'
+import { estimateOllamaTokens, OLLAMA_EXTENDED_PREDICT, OLLAMA_NUM_CTX, OLLAMA_KEEP_ALIVE, protocols as protocolTable, trimOllamaTurns } from '../src/main/providers/protocols'
 import { readJsonBounded } from '../src/main/providers/http'
 import { defaults, Store } from '../src/main/store'
 import type { Prompt } from '../src/main/prompts'
@@ -148,7 +148,8 @@ describe('ollama', () => {
     expect(String(url)).toBe('http://127.0.0.1:11434/api/chat')
     expect(request?.headers).not.toHaveProperty('authorization')
     const body = JSON.parse(String(request?.body))
-    expect(body).toMatchObject({ model: 'llama3.2:latest', stream: false, format: 'json', think: false, options: { num_ctx: OLLAMA_NUM_CTX, num_predict: 1024 } })
+    expect(body).toMatchObject({ model: 'llama3.2:latest', stream: false, format: 'json', think: false, keep_alive: OLLAMA_KEEP_ALIVE, options: { num_ctx: OLLAMA_NUM_CTX, num_predict: 1024 } })
+    expect(OLLAMA_KEEP_ALIVE).toBe('30m')
     expect(body.messages[0]).toEqual({ role: 'system', content: 'persona [clave omitida]' })
     expect(body.messages.at(-1)).toEqual({ role: 'user', content: 'respuesta [clave omitida]' })
     expect(String(request?.body)).not.toContain(secret)
@@ -167,6 +168,31 @@ describe('ollama', () => {
     expect(body.messages).toEqual([{ role: 'user', content: 'Reply with exactly: Connection successful.' }])
   })
 
+  it('does not retry without think when the 400 body does not mention thinking', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error: 'invalid options' }, { status: 400 }))
+    vi.stubGlobal('fetch', fetch)
+    await expect(createProvider(config, '', vi.fn(), false).draft(prompt, new AbortController().signal)).rejects.toThrow('http_400')
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(fetch.mock.calls[0][1]?.body)).think).toBe(false)
+  })
+
+  it('retries once with a larger num_predict when only thinking output came back', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ message: { content: '', thinking: 'pesando la respuesta' }, eval_count: 1024 }))
+      .mockResolvedValueOnce(Response.json({ message: { content: output }, prompt_eval_count: 7, eval_count: 9 }))
+    vi.stubGlobal('fetch', fetch)
+    const log = vi.fn()
+    expect(await createProvider(config, '', log, false, [secret, otherSecret]).draft(prompt, new AbortController().signal)).toMatchObject({ messages: ['hola [clave omitida]'] })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const first = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    const second = JSON.parse(String(fetch.mock.calls[1][1]?.body))
+    expect(first.options.num_predict).toBe(1024)
+    expect(second.options.num_predict).toBe(OLLAMA_EXTENDED_PREDICT)
+    expect(second.options.num_ctx).toBe(OLLAMA_NUM_CTX)
+    expect(log).toHaveBeenCalledWith('generate', 'ok', { input: 7, output: 9 })
+    expect(log).not.toHaveBeenCalledWith('generate', 'empty_response')
+  })
+
   it('retries once without think when the model rejects it', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>()
       .mockResolvedValueOnce(Response.json({ error: 'think is not supported' }, { status: 400 }))
@@ -182,12 +208,44 @@ describe('ollama', () => {
   })
 
   it('maps failures to friendly Ollama errors', async () => {
-    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 404 })))
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error: 'model "missing" not found, try pulling it first' }, { status: 404 })))
     expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'ollamaModelNotFound' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 404 })))
+    expect(await createProvider({ ...config, model: 'missing' }, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'connectionFailed' })
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError('fetch failed')))
     expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'ollamaNotRunning' })
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ message: { content: '  ' } })))
     expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'emptyResponse' })
+  })
+
+  it('reports the interruption reason for the chat flow without logging error bodies', async () => {
+    const modelLog = vi.fn()
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error: `model "missing" not found ${secret}` }, { status: 404 })))
+    await expect(createProvider({ ...config, model: 'missing' }, '', modelLog, false).draft(prompt, new AbortController().signal))
+      .rejects.toMatchObject({ reason: 'ollamaModelNotFound' })
+    expect(modelLog).toHaveBeenCalledWith('generate', 'model_not_found')
+    expect(JSON.stringify(modelLog.mock.calls)).not.toContain(secret)
+
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockRejectedValue(Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) })))
+    await expect(createProvider(config, '', vi.fn(), false).draft(prompt, new AbortController().signal)).rejects.toMatchObject({ reason: 'ollamaNotRunning' })
+  })
+
+  it('does not treat redirects, TLS failures, or invalid responses as a stopped server', async () => {
+    const redirect = Object.assign(new TypeError('fetch failed'), { cause: new Error('unexpected redirect') })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockRejectedValue(redirect))
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'connectionFailed' })
+    const tls = Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('self-signed certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }) })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockRejectedValue(tls))
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'connectionFailed' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('not json', { status: 200 })))
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'connectionFailed' })
+  })
+
+  it('does not report an invalid or oversized catalog as a stopped server', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('not json', { status: 200 })))
+    expect(await listModels(config, '', false, new AbortController().signal)).toEqual({ ok: false, code: 'modelsUnavailable' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response('x'.repeat(9 * 1024 * 1024), { status: 200 })))
+    expect(await listModels(config, '', false, new AbortController().signal)).toEqual({ ok: false, code: 'modelsUnavailable' })
   })
 
   it('lists installed models from /api/tags without filtering them by an empty key', async () => {
@@ -217,6 +275,21 @@ describe('ollama', () => {
     expect(body.messages[0]).toEqual({ role: 'system', content: 'sistema' })
     expect(body.messages.length).toBeLessThan(turns.length + 1)
     expect(trimOllamaTurns(undefined, turns.slice(0, 2), 1024)).toEqual(turns.slice(0, 2))
+  })
+
+  it('keeps long accented history inside num_ctx minus num_predict', () => {
+    const accented = 'áéíóúñü¿¡ÁÉÍÓÚÑÜ'.repeat(100).slice(0, 1600)
+    const system = 'ñáéíóú'.repeat(1000).slice(0, 6000)
+    const turns = Array.from({ length: 40 }, (_, index) => ({ role: index % 2 === 0 ? 'user' as const : 'assistant' as const,
+      content: index % 2 === 0 ? JSON.stringify({ id: `id-${index}`, text: accented }) : accented }))
+    const kept = trimOllamaTurns(system, turns, 1024)
+    const tokens = estimateOllamaTokens(system, kept)
+    expect(tokens).toBeLessThanOrEqual(OLLAMA_NUM_CTX - 1024)
+    expect(kept.length).toBeLessThan(turns.length)
+    expect(kept.slice(-2)).toEqual(turns.slice(-2))
+    expect(Math.ceil(kept.reduce((sum, turn) => sum + turn.content.length, 0) / 3)).toBeLessThanOrEqual(OLLAMA_NUM_CTX)
+    const body = protocolTable.ollama.body('fixture-model', system, turns, 1024) as { messages: { role: string }[] }
+    expect(body.messages.length).toBe(kept.length + 1)
   })
 
   it('allows plaintext only on loopback for Ollama, in packaged builds too, and normalizes pasted paths', () => {

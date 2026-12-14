@@ -15,11 +15,13 @@ export async function listModels(config: Pick<Preferences, 'provider' | 'baseUrl
   let headers = protocols[config.provider].headers(key)
   const models = new Set<string>()
   const cursors = new Set<string>()
+  let responded = false
   const get = () => fetch(url, { method: 'GET', headers, signal: requestSignal, redirect: 'error' })
 
   try {
     for (let page = 0; page < 8; page++) {
       let response = await get()
+      responded = true
       if (page === 0 && config.provider === 'anthropic' && [401, 403].includes(response.status)) {
         await response.body?.cancel()
         headers = { authorization: `Bearer ${key}`, 'anthropic-version': headers['anthropic-version'] }
@@ -43,15 +45,16 @@ export async function listModels(config: Pick<Preferences, 'provider' | 'baseUrl
       if (!Array.isArray(payload?.data)) break
       for (const model of payload.data.slice(0, 1000)) if (isModelId(model?.id) && (!key || !model.id.includes(key))) models.add(model.id)
       const cursor = payload.last_id
-      if (models.size >= 1000 || config.provider !== 'anthropic' || !payload.has_more || !isModelId(cursor) || (!key ? false : cursor.includes(key)) || cursors.has(cursor)) break
+      if (models.size >= 1000 || config.provider !== 'anthropic' || !payload.has_more || !isModelId(cursor) || (Boolean(key) && cursor.includes(key)) || cursors.has(cursor)) break
       cursors.add(cursor)
       url.searchParams.set('after_id', cursor)
     }
   } catch {
     if (ollama) {
+      if (models.size) return { ok: true, models: [...models].slice(0, 1000) }
       if (signal.aborted) return { ok: false, code: 'connectionFailed' }
       if (timeout.aborted) return { ok: false, code: 'ollamaTimeout' }
-      if (!models.size) return { ok: false, code: 'ollamaNotRunning' }
+      return { ok: false, code: responded ? 'modelsUnavailable' : 'ollamaNotRunning' }
     } else if (!models.size || signal.aborted) return { ok: false, code: 'connectionFailed' }
   }
   if (models.size) return { ok: true, models: [...models].slice(0, 1000) }

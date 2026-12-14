@@ -79,7 +79,7 @@ function start(): void {
   function snapshot(): Snapshot {
     const state = store.state
     return { settings: publicSettings(store.settings, development), messages: store.messages,
-      typing: engine.typing, offline: engine.offline, connected: Boolean(client), paused: state.paused, muteUntil: state.muteUntil,
+      typing: engine.typing, offline: engine.offline, interrupted: engine.interrupted, connected: Boolean(client), paused: state.paused, muteUntil: state.muteUntil,
       nextImpulseAt: state.paused || state.contactOnHold || state.relationship.block.active ? null : state.nextImpulseAt,
       retryMessageId: state.pending?.failed ? state.pendingIds.at(-1) ?? null : null,
       relationship: { phase: phase(state.relationship), events: state.relationship.events, memory: state.memory,
