@@ -19,7 +19,7 @@ class ProviderError extends Error {
 }
 
 const connectionFailureCodes = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ECONNRESET'])
-const modelMissing = /(?:model[^.\n]{0,120}not found|try pulling)/iu
+const modelMissing = /(?:not found|try pulling)/iu
 const mentionsThinking = /think/iu
 
 function connectionFailure(error: unknown): boolean {

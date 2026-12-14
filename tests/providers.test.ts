@@ -218,6 +218,27 @@ describe('ollama', () => {
     expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'emptyResponse' })
   })
 
+  it('reports missing models with dots or colons in their names as model-not-found', async () => {
+    for (const model of ['qwen3:0.6b', 'llama3.2:3b', 'tinyllama']) {
+      const body = { error: `model '${model}' not found` }
+      vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(body, { status: 404 })))
+      expect(await createProvider({ ...config, model }, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'ollamaModelNotFound' })
+      vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error: `model '${model}' not found, try pulling it first` }, { status: 404 })))
+      await expect(createProvider({ ...config, model }, '', vi.fn(), false).draft(prompt, new AbortController().signal))
+        .rejects.toMatchObject({ reason: 'ollamaModelNotFound' })
+    }
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error: 'model not found' }, { status: 404 })))
+    expect(await createProvider({ ...config, model: 'qwen2.5:0.5b' }, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'ollamaModelNotFound' })
+  })
+
+  it('keeps a bare 404 generic in both the connection test and the chat flow', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 404 })))
+    expect(await createProvider({ ...config, model: 'qwen3:0.6b' }, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'connectionFailed' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ path: 'unknown' }, { status: 404 })))
+    await expect(createProvider({ ...config, model: 'qwen3:0.6b' }, '', vi.fn(), false).draft(prompt, new AbortController().signal))
+      .rejects.toMatchObject({ reason: 'connectionFailed' })
+  })
+
   it('reports the interruption reason for the chat flow without logging error bodies', async () => {
     const modelLog = vi.fn()
     vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ error: `model "missing" not found ${secret}` }, { status: 404 })))
