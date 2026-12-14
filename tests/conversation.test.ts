@@ -139,13 +139,27 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     }
   })
 
+  it('batches three consecutive messages for 1.5 seconds when simulated typing is disabled', async () => {
+    const { engine, store, draft } = fixture()
+    store.settings.simulateTyping = false
+    store.settings.proactive = false
+    engine.start()
+    engine.send('First message')
+    engine.send('Second message')
+    engine.send('Third message')
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(draft).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(draft).toHaveBeenCalledTimes(1)
+  })
+
   it('skips simulated read and typing delays when the preference is disabled', async () => {
     const { engine, store, draft } = fixture()
     store.settings.simulateTyping = false
     store.settings.proactive = false
     engine.start()
     engine.send('Hi')
-    await vi.advanceTimersByTimeAsync(100)
+    await vi.advanceTimersByTimeAsync(1500)
     expect(draft).toHaveBeenCalledTimes(1)
     expect(store.messages.at(-1)).toMatchObject({ role: 'assistant' })
   })

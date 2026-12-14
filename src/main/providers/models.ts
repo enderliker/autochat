@@ -27,7 +27,7 @@ export async function listModels(config: Pick<Preferences, 'provider' | 'baseUrl
         if (models.size) break
         return { ok: false, code: [401, 403].includes(response.status) ? 'keyRejected' : response.status === 429 ? 'rateLimited' : 'modelsUnavailable' }
       }
-      const payload = await readJsonBounded<ModelPage>(response, 1024 * 1024)
+      const payload = await readJsonBounded<ModelPage>(response, 8 * 1024 * 1024)
       if (!Array.isArray(payload?.data)) break
       for (const model of payload.data.slice(0, 1000)) if (isModelId(model?.id) && !model.id.includes(key)) models.add(model.id)
       const cursor = payload.last_id

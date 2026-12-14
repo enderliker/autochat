@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { DAY, HOUR, MAX_MESSAGE, MINUTE, type Kind, type Message } from '../shared/types'
 import { appError } from '../shared/i18n'
-import { bubbles, chatLanguage, readingDelay, typingDelay } from './humanize'
+import { bubbles, readingDelay, typingDelay } from './humanize'
 import { remember } from './memory'
 import { cleanText, type Draft } from './parser'
 import { buildPrompt, type Intent, type Prompt } from './prompts'
@@ -122,7 +122,7 @@ export class Conversation {
     const message: Message = { id: randomUUID(), kind: 'user', role: 'user', text, ts: now }
     this.store.append(message)
     this.state.pendingIds.push(message.id)
-    this.state.pending = { dueAt: now + (this.store.settings.simulateTyping ? readingDelay(text, this.random) : 0), attempts: 0, firstFailureAt: null, failed: false }
+    this.state.pending = { dueAt: now + (this.store.settings.simulateTyping ? readingDelay(text, this.random) : 1500), attempts: 0, firstFailureAt: null, failed: false }
     this.sync()
   }
 
@@ -493,7 +493,7 @@ export class Conversation {
       this.finish(ids)
       return
     }
-    const fallback = chatLanguage(latest.text, this.store.settings.language) === 'es' ? 'No sé bien qué decir.' : 'I’m not quite sure what to say.'
+    const fallback = this.store.settings.language === 'es' ? 'No sé bien qué decir.' : 'I’m not quite sure what to say.'
     const safeLines = draft.send ? draft.messages.filter(line => !isBlocked(this.state.blockedTopics, line)) : []
     if (!safeLines.length && isBlocked(this.state.blockedTopics, fallback)) { this.finish(ids); return }
     const lines = safeLines.length ? safeLines : [fallback]
