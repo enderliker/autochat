@@ -94,7 +94,7 @@ function recoverState(value: Record<string, any>, fallback: State): State {
   const relation = { ...fallback.relationship, ...source }
   relation.block = isRecord(source.block) && typeof source.block.active === 'boolean'
     ? { ...fallback.relationship.block, ...source.block }
-    : { active: true, reason: 'recovered_state' }
+    : { active: false }
   relation.events = Array.isArray(source.events) ? source.events.filter((item: unknown) => isRecord(item) && Number.isFinite(item.ts) && ['seen_unanswered', 'hostile', 'blocked', 'repaired', 'withdrawal'].includes(item.kind)) : []
   relation.seenUnanswered = Array.isArray(source.seenUnanswered) ? source.seenUnanswered.filter((item: unknown) => isRecord(item) && typeof item.exchangeId === 'string' && Number.isFinite(item.seenAt) && (item.dueAt === null || Number.isFinite(item.dueAt)) && Number.isInteger(item.nudges) && typeof item.recorded === 'boolean') : []
   relation.grievances = Array.isArray(source.grievances) ? source.grievances.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && Number.isFinite(item.ts) && typeof item.summary === 'string' && Number.isFinite(item.intensity) && typeof item.resolved === 'boolean') : []

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -118,8 +118,13 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     expect(draft.mock.calls.length).toBe(calls + 1)
   })
 
-  it('honors complete requests for space but ignores mentions and unrelated uses', () => {
-    for (const message of ['no me contactes', 'déjame de escribir', 'deja de escribirme', 'no quiero que me escribas', 'please stop texting me', 'I need space']) {
+  it('recognizes natural requests for space without matching incidental mentions', () => {
+    const requests = [
+      'please don\'t message me anymore', 'don\'t text me again', 'leave me alone for a while',
+      'I said leave me alone', 'oye, déjame en paz', 'ya no me escribas', 'no me escribas hoy',
+      'por favor no me mandes mensajes por ahora', 'no me contactes', 'déjame de escribir', 'deja de escribirme',
+    ]
+    for (const message of requests) {
       const { engine, store } = fixture()
       engine.send(message)
       expect(store.state.contactOnHold, message).toBe(true)
@@ -129,6 +134,26 @@ describe('flujo completo con reloj y proveedor simulados', () => {
       engine.send(message)
       expect(store.state.contactOnHold, message).toBe(false)
     }
+  })
+
+  it('replies after unreadable state recovery without forcing a relationship block', async () => {
+    vi.useFakeTimers({ now: origin })
+    const directory = mkdtempSync(join(tmpdir(), 'autochat-corrupt-state-'))
+    writeFileSync(join(directory, 'state.json'), '{invalid json')
+    const store = new Store(directory)
+    expect(store.state.relationship.block.active).toBe(false)
+    expect(store.state.contactOnHold).toBe(true)
+    store.settings = { ...store.settings, onboarded: true }
+    const draft = vi.fn(async () => parseDraft('{"messages":["Claro, cuéntame."]}'))
+    const engine = new Conversation(store, { now: Date.now, delay: ms => ms }, {
+      change() {}, delivered() {}, draft, error() {}, connected: () => true,
+    })
+    cleanup.push(() => { engine.stop(); rmSync(directory, { recursive: true, force: true }) })
+    engine.start()
+    engine.send('Hola')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(draft).toHaveBeenCalledTimes(1)
+    expect(store.messages.at(-1)).toMatchObject({ role: 'assistant', text: 'Claro, cuéntame.' })
   })
 
   it('allows replies but suppresses AI-initiated messages when proactive messages are disabled', async () => {

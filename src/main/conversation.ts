@@ -21,7 +21,7 @@ type Effects = {
   connected(): boolean
 }
 
-const spaceRequestSentence = /^(?:(?:please|por favor)[, ]+)?(?:no me (?:escribas(?: mas)?|mandes mensajes|vuelvas a escribir|contactes)|dejame (?:en paz|de escribir)|deja de escribirme|no quiero que me escribas|do not (?:contact|message|text|write to) me|don['’]?t (?:contact|message|text|write to) me|stop (?:contacting|messaging|texting|writing to) me|leave me alone|give me space|i need space)(?:[, ]+(?:please|por favor))?$/u
+const spaceRequestSentence = /^(?:(?:please|por favor|oye|hey|i said)(?:[, :]\s*|\s+))?(?:ya no me (?:escribas|mandes mensajes)|no me (?:escribas(?: mas| hoy| por ahora| por un rato| por un tiempo)?|mandes mensajes(?: mas| hoy| por ahora| por un rato| por un tiempo)?|vuelvas a escribir|contactes)|dejame (?:en paz(?: por un rato| por un tiempo)?|de escribir)|deja de escribirme|no quiero que me escribas(?: mas| hoy| por ahora| por un rato| por un tiempo)?|do not (?:contact|message|text|write to) me(?: anymore| again| for now| today| for a while)?|don['’]?t (?:contact|message|text|write to) me(?: anymore| again| for now| today| for a while)?|stop (?:contacting|messaging|texting|writing to) me(?: for now| today| for a while)?|leave me alone(?: for now| for a while)?|give me space(?: for now| for a while)?|i need space)$/u
 
 function explicitlyAskedForSpace(text: string): boolean {
   const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
