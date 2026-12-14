@@ -31,5 +31,11 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci
+      - run: npm audit --omit=dev
+      - name: Check Electron advisories
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          (npm audit --json || true) | node -e 'const r = JSON.parse(require("fs").readFileSync(0)); if (!r.vulnerabilities || r.vulnerabilities.electron) process.exit(1)'
       - run: npm test
       - run: npm run build

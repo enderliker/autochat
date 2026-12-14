@@ -63,6 +63,8 @@ export function settingsPatch(current: StoredSettings, input: SettingsInput, dev
   if (input.emotion !== undefined && ['realistic', 'soft', 'off'].includes(input.emotion)) next.emotion = input.emotion
   if (typeof input.pace === 'number' && Number.isInteger(input.pace) && input.pace >= 3 && input.pace <= 8) next.pace = input.pace
   if (typeof input.proactive === 'boolean') next.proactive = input.proactive
+  if (typeof input.simulateTyping === 'boolean') next.simulateTyping = input.simulateTyping
+  if (input.replyStyle === 'concise' || input.replyStyle === 'natural' || input.replyStyle === 'expressive') next.replyStyle = input.replyStyle
   for (const key of ['notifications', 'sound', 'autostart', 'startMinimized', 'closeToTray', 'onboarded'] as const) {
     if (typeof input[key] === 'boolean') next[key] = input[key]
   }

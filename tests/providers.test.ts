@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '../src/main/providers'
 import { apiEndpoint, normalizeBaseUrl } from '../src/main/providers/config'
 import { listModels } from '../src/main/providers/models'
+import { readJsonBounded } from '../src/main/providers/http'
 import { defaults, Store } from '../src/main/store'
 import type { Prompt } from '../src/main/prompts'
 import { PROVIDERS, type ProviderId } from '../src/shared/types'
@@ -25,6 +26,16 @@ const prompt: Prompt = { system: `persona ${otherSecret}`, instruction: `respues
 afterEach(() => vi.unstubAllGlobals())
 
 describe('proveedores', () => {
+  it('rejects oversized JSON response bodies before parsing them', async () => {
+    await expect(readJsonBounded(new Response('x'.repeat(129)), 128)).rejects.toThrow('response_too_large')
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ payload: 'x'.repeat(2 * 1024 * 1024) }))
+    vi.stubGlobal('fetch', fetch)
+    const log = vi.fn()
+    const client = createProvider({ provider: 'openai-chat', baseUrl: PROVIDERS['openai-chat'].baseUrl, model: 'fixture-model' }, secret, log)
+    await expect(client.draft(prompt, new AbortController().signal)).rejects.toThrow('response_too_large')
+    expect(log).toHaveBeenCalledWith('generate', 'response_too_large')
+  })
+
   it.each(ids)('transforma la respuesta de %s y no añade claves al prompt', async provider => {
     const { path, wire } = protocols[provider]
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json(wire))

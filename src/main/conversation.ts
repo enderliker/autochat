@@ -122,7 +122,7 @@ export class Conversation {
     const message: Message = { id: randomUUID(), kind: 'user', role: 'user', text, ts: now }
     this.store.append(message)
     this.state.pendingIds.push(message.id)
-    this.state.pending = { dueAt: now + readingDelay(text, this.random), attempts: 0, firstFailureAt: null, failed: false }
+    this.state.pending = { dueAt: now + (this.store.settings.simulateTyping ? readingDelay(text, this.random) : 1500), attempts: 0, firstFailureAt: null, failed: false }
     this.sync()
   }
 
@@ -519,7 +519,7 @@ export class Conversation {
     let count = 0
     for (const [index, text] of lines.entries()) {
       if (signal.aborted) break
-      if (!this.relation.block.active) {
+      if (!this.relation.block.active && this.store.settings.simulateTyping) {
         const delay = index ? between(this.random, burst ? 20 : 1.5, burst ? 90 : 5) * 1000 : typingDelay(text, phase(this.relation), this.random)
         const quiet = index && burst ? Math.max(0, delay - 3200) : 0
         if (quiet && !await this.wait(quiet, signal)) break

@@ -7,6 +7,7 @@ import { DAY, DEFAULT_CHARACTER, PROVIDERS, type BlockedTopic, type Memory, type
 import { isProvider, normalizeBaseUrl } from './providers/config'
 import { newRelationship } from './relationship'
 import { finishThread, type PendingThread } from './threads'
+import { clamp } from './time'
 
 export type SavedSecret = { mode: 'encrypted'; data: string }
 export type Credential = SavedSecret & { baseUrl: string }
@@ -40,7 +41,7 @@ export type State = {
 
 export const defaults: StoredSettings = {
   schemaVersion: 2, language: 'en', name: 'Vera', gender: 'ella', character: DEFAULT_CHARACTER,
-  provider: 'anthropic', baseUrl: PROVIDERS.anthropic.baseUrl, model: '', credentials: {}, pace: 4, proactive: true, emotion: 'soft', notifications: true, sound: true,
+  provider: 'anthropic', baseUrl: PROVIDERS.anthropic.baseUrl, model: '', credentials: {}, pace: 4, proactive: true, simulateTyping: true, replyStyle: 'natural', emotion: 'soft', notifications: true, sound: true,
   autostart: false, startMinimized: false, closeToTray: true, onboarded: false,
 }
 
@@ -70,8 +71,11 @@ function validState(value: Record<string, any>): boolean {
   const memories = [...value.memory.facts, ...value.memory.episodes]
   if (value.schemaVersion === 1) return memories.every((item: unknown) => isRecord(item) && typeof item.id === 'string' &&
     typeof item.text === 'string' && typeof item.source === 'string' && Number.isFinite(item.ts))
-  return typeof relation.block.active === 'boolean' && ['affection', 'trust', 'hurt', 'mood'].every(key => Number.isFinite(relation[key])) &&
-    ['timestamp', 'relationAt', 'seed', 'lastInitiativeAt', 'lastBlockedReplyAt', 'lastApologyAttemptAt', 'lastUserAt', 'unreadInitiatives', 'energy', 'engagement'].every(key => Number.isFinite(value[key])) &&
+  return typeof relation.block.active === 'boolean' && ['affection', 'trust', 'hurt'].every(key => Number.isFinite(relation[key]) && relation[key] >= 0 && relation[key] <= 1) &&
+    Number.isFinite(relation.mood) && relation.mood >= -1 && relation.mood <= 1 &&
+    ['timestamp', 'relationAt', 'lastInitiativeAt', 'lastBlockedReplyAt', 'lastApologyAttemptAt', 'lastUserAt'].every(key => Number.isFinite(value[key])) &&
+    Number.isInteger(value.seed) && value.seed >= 0 && value.seed <= 0xffffffff && Number.isInteger(value.unreadInitiatives) && value.unreadInitiatives >= 0 &&
+    Number.isFinite(value.energy) && value.energy >= 0 && value.energy <= 1 && Number.isFinite(value.engagement) && value.engagement >= 0 && value.engagement <= 1 &&
     ['paused', 'contactOnHold', 'greetingPending'].every(key => typeof value[key] === 'boolean') &&
     ['muteUntil', 'nextImpulseAt', 'followupAt', 'withdrawalAt'].every(key => value[key] === null || Number.isFinite(value[key])) &&
     relation.events.every((item: unknown) => isRecord(item) && Number.isFinite(item.ts) && ['seen_unanswered', 'hostile', 'blocked', 'repaired', 'withdrawal'].includes(item.kind)) &&
@@ -98,7 +102,8 @@ function recoverState(value: Record<string, any>, fallback: State): State {
   relation.events = Array.isArray(source.events) ? source.events.filter((item: unknown) => isRecord(item) && Number.isFinite(item.ts) && ['seen_unanswered', 'hostile', 'blocked', 'repaired', 'withdrawal'].includes(item.kind)) : []
   relation.seenUnanswered = Array.isArray(source.seenUnanswered) ? source.seenUnanswered.filter((item: unknown) => isRecord(item) && typeof item.exchangeId === 'string' && Number.isFinite(item.seenAt) && (item.dueAt === null || Number.isFinite(item.dueAt)) && Number.isInteger(item.nudges) && typeof item.recorded === 'boolean') : []
   relation.grievances = Array.isArray(source.grievances) ? source.grievances.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && Number.isFinite(item.ts) && typeof item.summary === 'string' && Number.isFinite(item.intensity) && typeof item.resolved === 'boolean') : []
-  for (const key of ['affection', 'trust', 'hurt', 'mood'] as const) if (!Number.isFinite(source[key])) relation[key] = fallback.relationship[key]
+  for (const key of ['affection', 'trust', 'hurt'] as const) relation[key] = Number.isFinite(source[key]) ? clamp(source[key]) : fallback.relationship[key]
+  relation.mood = Number.isFinite(source.mood) ? clamp(source.mood, -1, 1) : fallback.relationship.mood
   recovered.relationship = relation
   const memory = isRecord(value.memory) ? value.memory : {}
   const cleanMemory = (items: unknown) => Array.isArray(items) ? items.filter((item: unknown) => isRecord(item) && typeof item.id === 'string' && typeof item.text === 'string' && typeof item.sourceMessageId === 'string' && Number.isFinite(item.ts) && Number.isFinite(item.lastUsedAt) && ['active', 'blocked'].includes(item.status) && (item.confidence === null || Number.isFinite(item.confidence))) : []
@@ -112,10 +117,13 @@ function recoverState(value: Record<string, any>, fallback: State): State {
   const booleanFields = ['paused', 'contactOnHold'] as const
   for (const key of booleanFields) recovered[key] = typeof value[key] === 'boolean' ? value[key] : key === 'contactOnHold'
   recovered.greetingPending = typeof value.greetingPending === 'boolean' ? value.greetingPending : false
-  for (const key of ['timestamp', 'relationAt', 'lastInitiativeAt', 'lastBlockedReplyAt', 'lastApologyAttemptAt', 'lastUserAt', 'unreadInitiatives', 'energy', 'engagement'] as const) {
+  for (const key of ['timestamp', 'relationAt', 'lastInitiativeAt', 'lastBlockedReplyAt', 'lastApologyAttemptAt', 'lastUserAt'] as const) {
     if (!Number.isFinite(value[key])) recovered[key] = fallback[key]
   }
-  if (!Number.isInteger(value.seed)) recovered.seed = fallback.seed
+  recovered.unreadInitiatives = Number.isFinite(value.unreadInitiatives) ? Math.max(0, Math.floor(value.unreadInitiatives)) : fallback.unreadInitiatives
+  recovered.energy = Number.isFinite(value.energy) ? clamp(value.energy) : fallback.energy
+  recovered.engagement = Number.isFinite(value.engagement) ? clamp(value.engagement) : fallback.engagement
+  recovered.seed = Number.isInteger(value.seed) ? value.seed >>> 0 : fallback.seed
   for (const key of ['muteUntil', 'nextImpulseAt', 'followupAt', 'withdrawalAt'] as const) if (value[key] !== null && !Number.isFinite(value[key])) recovered[key] = null
   return recovered
 }
@@ -157,7 +165,10 @@ function supportedSettings(settings: StoredSettings, development: boolean): Stor
       model = isModelId(settings.model) ? settings.model : ''
     } catch { model = '' }
   }
-  return { ...settings, language: languageOf(settings.language), provider, baseUrl, model, credentials }
+  return { ...settings, language: languageOf(settings.language), provider, baseUrl, model, credentials,
+    proactive: typeof settings.proactive === 'boolean' ? settings.proactive : defaults.proactive,
+    simulateTyping: typeof settings.simulateTyping === 'boolean' ? settings.simulateTyping : defaults.simulateTyping,
+    replyStyle: ['concise', 'natural', 'expressive'].includes(settings.replyStyle) ? settings.replyStyle : defaults.replyStyle }
 }
 
 export function atomicWrite(path: string, text: string): void {
