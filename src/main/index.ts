@@ -161,7 +161,7 @@ function start(): void {
         updated.baseUrl !== previous.baseUrl || updated.model !== previous.model
       if (connectionChanged || !client) reconnect()
       if (connectionChanged || updated.onboarded !== previous.onboarded || updated.language !== previous.language ||
-          updated.emotion !== previous.emotion || updated.pace !== previous.pace) engine.settingsChanged()
+          updated.emotion !== previous.emotion || updated.pace !== previous.pace || updated.proactive !== previous.proactive) engine.settingsChanged()
       else broadcast()
     },
     async test(input) {
@@ -224,4 +224,8 @@ function start(): void {
   if (store.state.pending && store.state.timestamp < clock.now() - DAY && !store.state.pending.failed) log('runtime', 'resume_after_absence')
   engine.start()
   create(Boolean(tray && store.settings.onboarded && (process.argv.includes('--hidden') || store.settings.startMinimized)))
+  if (store.recoveredData) {
+    const text = desktopText[store.settings.language]
+    void dialog.showMessageBox({ type: 'warning', title: text.recoveredTitle, message: text.recoveredMessage, detail: text.recoveredDetail, buttons: ['OK'] })
+  }
 }

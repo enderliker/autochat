@@ -36,6 +36,7 @@ export type Preferences = {
   baseUrl: string
   model: string
   pace: number
+  proactive: boolean
   emotion: EmotionalMode
   notifications: boolean
   sound: boolean

@@ -1,4 +1,4 @@
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -183,6 +183,40 @@ describe('almacenamiento', () => {
         expect(statSync(join(directory, 'state.json')).mode & 0o777).toBe(0o600)
         expect(statSync(journal).mode & 0o777).toBe(0o600)
       }
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
+
+  it('preserves valid journal entries and privacy controls while recovering an incomplete state', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'autochat-recovery-'))
+    try {
+      const first: Message = { id: 'one', role: 'user', kind: 'user', text: 'first', ts: origin }
+      const last: Message = { id: 'two', role: 'assistant', kind: 'reply', text: 'last', ts: origin + 1 }
+      const journal = join(directory, 'messages.jsonl')
+      writeFileSync(journal, `${JSON.stringify(first)}\nnot-json\n${JSON.stringify(last)}\n`)
+      const state = newState()
+      state.contactOnHold = true
+      state.greetingPending = false
+      const blockedTopic = { id: 'topic', text: 'piano', sourceMessageIds: ['one'] }
+      state.blockedTopics = [blockedTopic, { id: 'bad-topic', text: null as unknown as string, sourceMessageIds: [] }]
+      const { pendingIds: _missing, ...incomplete } = state
+      writeFileSync(join(directory, 'state.json'), JSON.stringify(incomplete))
+      const recovered = new Store(directory)
+      expect(recovered.recoveredData).toBe(true)
+      expect(recovered.messages.map(message => message.id)).toEqual(['one', 'two'])
+      expect(recovered.state.relationship.block.active).toBe(false)
+      expect(recovered.state.blockedTopics).toEqual([blockedTopic])
+      expect(recovered.state.contactOnHold).toBe(true)
+      expect(recovered.state.greetingPending).toBe(false)
+      expect(recovered.state.pendingIds).toEqual(['one'])
+      expect(readFileSync(journal, 'utf8')).toContain('"two"')
+      const backups = readdirSync(directory).filter(file => file.includes('.corrupt-'))
+      expect(backups).toHaveLength(2)
+      expect(backups.some(file => file.startsWith('state.json'))).toBe(true)
+      expect(backups.some(file => file.startsWith('messages.jsonl'))).toBe(true)
+      recovered.clear()
+      expect(recovered.recoveredData).toBe(false)
+      expect(readdirSync(directory).some(file => file.includes('.corrupt-'))).toBe(false)
+      expect(readdirSync(directory)).not.toContain('messages.jsonl')
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 

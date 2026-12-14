@@ -21,7 +21,14 @@ type Effects = {
   connected(): boolean
 }
 
-const explicitlyAskedForSpace = /\b(?:no me (?:escribas|mandes mensajes|vuelvas a escribir)|dejame en paz|do not (?:contact|message) me|don.t (?:contact|message) me|leave me alone)\b/iu
+const spaceRequestPhrase = /\b(?:ya no me (?:escribas|mandes mensajes)|no me (?:escribas|mandes mensajes|vuelvas a escribir|contactes)|dejame (?:en paz|de escribir)|deja de escribirme|no quiero que me escribas|do not (?:contact|message|text|write to) me|don['’]?t (?:contact|message|text|write to) me|stop (?:contacting|messaging|texting|writing to) me|leave me alone|give me space|i need space(?!\s+(?:for|on)\b))\b/iu
+const quotedText = /"[^"\r\n]*"|“[^”\r\n]*”|‘[^’\r\n]*’|(?<![\p{L}\p{N}])'[^'\r\n]*'/gu
+
+function explicitlyAskedForSpace(text: string): boolean {
+  const unquoted = text.replace(quotedText, ' ')
+  const normalized = unquoted.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  return spaceRequestPhrase.test(normalized)
+}
 
 export class Conversation {
   typing = false
@@ -66,7 +73,7 @@ export class Conversation {
     this.job?.abort.abort()
     this.setTyping(false)
     this.offline = false
-    if (!this.state.greetingPending) this.state.nextImpulseAt = null
+    if (!this.state.greetingPending || !this.store.settings.proactive) this.state.nextImpulseAt = null
     if (this.store.settings.emotion !== 'realistic' && this.relation.block.active) repair(this.relation, this.now)
     if (this.store.settings.emotion === 'off') this.relation.hurt = 0
     if (this.state.pending?.failed) this.retry()
@@ -106,7 +113,7 @@ export class Conversation {
     const gap = now - (lastAssistant?.ts ?? now)
     this.state.engagement = this.state.engagement * 0.8 + (gap < HOUR ? 0.9 : gap < DAY ? 0.65 : 0.46) * 0.2
     this.state.lastUserAt = now
-    this.state.contactOnHold = explicitlyAskedForSpace.test(text.normalize('NFD').replace(/\p{M}/gu, ''))
+    this.state.contactOnHold = explicitlyAskedForSpace(text)
     this.state.followupAt = null
     this.state.withdrawalAt = null
     this.relation.seenUnanswered = []
@@ -238,7 +245,7 @@ export class Conversation {
     for (const item of this.memories()) item.status = blockedSources.has(item.sourceMessageId) || isBlocked(this.state.blockedTopics, item.text, item.sourceMessageId) ? 'blocked' : 'active'
     if (this.state.relationAt > 0) decay(this.relation, now - this.state.relationAt)
     this.state.relationAt = now
-    if (this.enabled && !this.relation.block.active && !this.state.contactOnHold && this.state.nextImpulseAt === null) {
+    if (this.enabled && this.store.settings.proactive && !this.relation.block.active && !this.state.contactOnHold && this.state.nextImpulseAt === null) {
       if (this.state.greetingPending) this.state.nextImpulseAt = now + between(this.random, 30_000, 90_000)
       else this.scheduleInitiative(now)
     }
@@ -261,7 +268,7 @@ export class Conversation {
 
   private threadDue(thread: PendingThread): number {
     const state = this.state
-    if (thread.status !== 'open' || state.pending || state.contactOnHold || this.relation.block.active || this.seenSilence() || state.unreadInitiatives >= 3) return Infinity
+    if (!this.store.settings.proactive || thread.status !== 'open' || state.pending || state.contactOnHold || this.relation.block.active || this.seenSilence() || state.unreadInitiatives >= 3) return Infinity
     return Math.max(thread.dueAt ?? Infinity, state.muteUntil ?? 0, state.lastUserAt + INITIATIVE_GAP,
       (this.store.messages.at(-1)?.ts ?? 0) + INITIATIVE_GAP,
       initiativeNotBefore(state.lastInitiativeAt, state.unreadInitiatives, false, this.relation))
@@ -274,7 +281,7 @@ export class Conversation {
     for (const thread of this.state.threads) if (thread.status === 'open') deadlines.push(thread.createdAt + THREAD_LIFETIME)
     if (!this.job && this.enabled) {
       if (this.state.pending && !this.state.pending.failed) deadlines.push(this.state.pending.dueAt)
-      if (!this.state.pending && !this.relation.block.active && !this.state.contactOnHold) {
+      if (!this.state.pending && this.store.settings.proactive && !this.relation.block.active && !this.state.contactOnHold) {
         const afterUser = this.state.lastUserAt + 2 * MINUTE
         deadlines.push(Math.max(afterUser, this.state.nextImpulseAt ?? Infinity), Math.max(afterUser, this.state.followupAt ?? Infinity),
           Math.max(afterUser, this.state.withdrawalAt ?? Infinity), ...this.relation.seenUnanswered.map(entry => Math.max(afterUser, entry.dueAt ?? Infinity)))
@@ -299,7 +306,7 @@ export class Conversation {
       else this.sync()
       return
     }
-    if (this.relation.block.active || this.state.contactOnHold || now < this.state.lastUserAt + 2 * MINUTE) { this.sync(); return }
+    if (!this.store.settings.proactive || this.relation.block.active || this.state.contactOnHold || now < this.state.lastUserAt + 2 * MINUTE) { this.sync(); return }
     const seen = this.relation.seenUnanswered.filter(entry => entry.dueAt !== null && entry.dueAt <= now)
     const freshest = seen.at(-1)
     if (freshest) {

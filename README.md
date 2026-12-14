@@ -35,7 +35,7 @@ When upgrading from an older version, your messages, persona, memories, and rela
 
 - **Chat:** Press **Enter** to send and **Shift+Enter** for a new line. AutoChat never treats a quiet chat or a short reply as hostility. You can pause messages at any time.
 - **Relationship:** See the original message behind a memory, edit or delete memories, mark topics to avoid, and close threads. Threads start from things you mention and may be revisited after 1–5 days. With no reply to the question, AutoChat can follow up once. Open threads expire after 21 days.
-- **Settings:** Change the provider, persona, language, availability, and desktop behavior. Muting suppresses notifications and postpones thread questions. Quit AutoChat to stop the background process.
+- **Settings:** Change the provider, persona, language, availability, and desktop behavior. Turn off **Allow messages the AI starts** to keep replies reactive and stop unsolicited messages, follow-ups, and thread check-ins. Muting suppresses notifications and postpones thread questions. Quit AutoChat to stop the background process.
 
 ## Privacy
 

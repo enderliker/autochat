@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -116,6 +116,60 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     engine.retry()
     await vi.advanceTimersByTimeAsync(1000)
     expect(draft.mock.calls.length).toBe(calls + 1)
+  })
+
+  it('recognizes natural requests for space without matching incidental mentions', () => {
+    const requests = [
+      'please don\'t message me anymore', 'don\'t text me again', 'leave me alone for a while',
+      'I said leave me alone', 'oye, déjame en paz', 'ya no me escribas', 'no me escribas hoy',
+      'por favor no me mandes mensajes por ahora', 'no me contactes', 'déjame de escribir', 'deja de escribirme',
+      'please just leave me alone', 'ya déjame en paz', 'no me escribas más, por favor',
+      'no me escribas, estoy ocupado', 'do not contact me until tomorrow',
+      'the song is called Leave me alone',
+    ]
+    for (const message of requests) {
+      const { engine, store } = fixture()
+      engine.send(message)
+      expect(store.state.contactOnHold, message).toBe(true)
+    }
+    for (const message of ['I need space for my new piano', 'I need space on the new shelving', 'the song is called "Leave me alone"', 'she said \'leave me alone\'']) {
+      const { engine, store } = fixture()
+      engine.send(message)
+      expect(store.state.contactOnHold, message).toBe(false)
+    }
+  })
+
+  it('replies after unreadable state recovery without forcing a relationship block', async () => {
+    vi.useFakeTimers({ now: origin })
+    const directory = mkdtempSync(join(tmpdir(), 'autochat-corrupt-state-'))
+    writeFileSync(join(directory, 'state.json'), '{invalid json')
+    const store = new Store(directory)
+    expect(store.state.relationship.block.active).toBe(false)
+    expect(store.state.contactOnHold).toBe(true)
+    store.settings = { ...store.settings, onboarded: true }
+    const draft = vi.fn(async () => parseDraft('{"messages":["Claro, cuéntame."]}'))
+    const engine = new Conversation(store, { now: Date.now, delay: ms => ms }, {
+      change() {}, delivered() {}, draft, error() {}, connected: () => true,
+    })
+    cleanup.push(() => { engine.stop(); rmSync(directory, { recursive: true, force: true }) })
+    engine.start()
+    engine.send('Hola')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(draft).toHaveBeenCalledTimes(1)
+    expect(store.messages.at(-1)).toMatchObject({ role: 'assistant', text: 'Claro, cuéntame.' })
+  })
+
+  it('allows replies but suppresses AI-initiated messages when proactive messages are disabled', async () => {
+    const { engine, store, draft } = fixture()
+    store.settings.proactive = false
+    store.state.greetingPending = false
+    engine.start()
+    await vi.advanceTimersByTimeAsync(2 * DAY)
+    expect(draft).not.toHaveBeenCalled()
+    engine.send('Hola')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(draft).toHaveBeenCalledTimes(1)
+    expect(store.messages.filter(message => message.role === 'assistant')).toHaveLength(1)
   })
 
   it('respeta una petición explícita de no escribir y descarta impulsos viejos al arrancar', async () => {
