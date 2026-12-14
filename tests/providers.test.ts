@@ -248,6 +248,52 @@ describe('ollama', () => {
     expect(await listModels(config, '', false, new AbortController().signal)).toEqual({ ok: false, code: 'modelsUnavailable' })
   })
 
+  it('retries over HTTP when think is rejected or only thinking output arrives', async () => {
+    const seen: string[] = []
+    let mode: 'think' | 'thinking-only' = 'think'
+    const server = createServer(async (request, response) => {
+      let body = ''
+      for await (const chunk of request) body += String(chunk)
+      seen.push(body)
+      if (seen.length === 1) {
+        response.writeHead(mode === 'think' ? 400 : 200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify(mode === 'think' ? { error: 'think is not supported' } : { message: { content: '', thinking: 'razonando' } }))
+        return
+      }
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ message: { content: output } }))
+    })
+    try {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Sin puerto de prueba')
+      const client = createProvider({ provider: 'ollama', baseUrl: `http://127.0.0.1:${address.port}`, model: 'gpt-oss' }, '', vi.fn(), false, [secret, otherSecret])
+      expect(await client.draft(prompt, new AbortController().signal)).toMatchObject({ messages: ['hola [clave omitida]'] })
+      expect(seen).toHaveLength(2)
+      expect(JSON.parse(seen[0]).think).toBe(false)
+      expect(JSON.parse(seen[1])).not.toHaveProperty('think')
+      seen.length = 0
+      mode = 'thinking-only'
+      expect(await client.draft(prompt, new AbortController().signal)).toMatchObject({ messages: ['hola [clave omitida]'] })
+      expect(seen).toHaveLength(2)
+      expect(JSON.parse(seen[0]).options.num_predict).toBe(1024)
+      expect(JSON.parse(seen[1]).options.num_predict).toBe(OLLAMA_EXTENDED_PREDICT)
+    } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
+  })
+
+  it('treats a blocked redirect as a failed connection, not a stopped Ollama', async () => {
+    const server = createServer((request, response) => {
+      if (request.url === '/trap') { response.writeHead(200, { 'content-type': 'application/json' }).end('{}'); return }
+      response.writeHead(307, { location: '/trap' }).end()
+    })
+    try {
+      await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+      const address = server.address()
+      if (!address || typeof address === 'string') throw new Error('Sin puerto de prueba')
+      expect(await createProvider({ provider: 'ollama', baseUrl: `http://127.0.0.1:${address.port}`, model: 'llama3.2:latest' }, '', vi.fn(), false).test())
+        .toEqual({ ok: false, code: 'connectionFailed' })
+    } finally { server.closeAllConnections(); await new Promise<void>(resolve => server.close(() => resolve())) }
+  })
+
   it('lists installed models from /api/tags without filtering them by an empty key', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ models: [{ name: 'llama3.2:latest' }, { model: 'qwen3:8b' }, { name: '<invalid>' }] }))
     vi.stubGlobal('fetch', fetch)
