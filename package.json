@@ -1,6 +1,6 @@
 {
   "name": "autochat",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Desktop chat with an AI persona",
   "license": "MIT OR Apache-2.0",
   "author": "AutoChat <autochat@users.noreply.github.com>",
@@ -42,5 +42,7 @@
     "vite": "^7.3.8",
     "vitest": "^5.1.2"
   },
-  "engines": { "node": "^22.13.0 || >=24.0.0" }
+  "engines": {
+    "node": "^22.13.0 || >=24.0.0"
+  }
 }
