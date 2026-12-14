@@ -139,6 +139,16 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     }
   })
 
+  it('uses the language of the latest message for the fallback reply', async () => {
+    const { engine, store } = fixture(true, '{"send":false,"messages":["x"]}')
+    store.settings.simulateTyping = false
+    store.settings.proactive = false
+    engine.start()
+    engine.send('Hola, ¿cómo estás?')
+    await vi.advanceTimersByTimeAsync(30_000)
+    expect(store.messages.at(-1)).toMatchObject({ role: 'assistant', text: 'No sé bien qué decir.' })
+  })
+
   it('batches three consecutive messages for 1.5 seconds when simulated typing is disabled', async () => {
     const { engine, store, draft } = fixture()
     store.settings.simulateTyping = false

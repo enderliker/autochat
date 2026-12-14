@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { DAY, HOUR, MINUTE, PROVIDERS, type Message } from '../src/shared/types'
-import { readingDelay, typingDelay } from '../src/main/humanize'
+import { chatLanguage, readingDelay, typingDelay } from '../src/main/humanize'
 import { buildPrompt } from '../src/main/prompts'
 import { contextMemory, remember } from '../src/main/memory'
 import { parseDraft } from '../src/main/parser'
@@ -101,6 +101,8 @@ describe('conversation pacing and language', () => {
   it('defaults to English and uses Spanish when selected or when replying to Spanish', () => {
     expect(buildPrompt('opening', defaults, newState(), [], origin).system).toContain('use English')
     expect(buildPrompt('opening', { ...defaults, language: 'es' }, newState(), [], origin).system).toContain('use Spanish')
+    expect(chatLanguage('¡Hola!', 'en')).toBe('es')
+    expect(chatLanguage('Thanks!', 'es')).toBe('en')
     expect(buildPrompt('reply', { ...defaults, replyStyle: 'concise' }, newState(), [], origin).system).toContain('Prefer a short, direct answer')
     expect(buildPrompt('reply', { ...defaults, replyStyle: 'expressive' }, newState(), [], origin).system).toContain('Give more detail and context')
   })
