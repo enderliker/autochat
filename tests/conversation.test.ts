@@ -139,6 +139,17 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     }
   })
 
+  it('skips simulated read and typing delays when the preference is disabled', async () => {
+    const { engine, store, draft } = fixture()
+    store.settings.simulateTyping = false
+    store.settings.proactive = false
+    engine.start()
+    engine.send('Hi')
+    await vi.advanceTimersByTimeAsync(100)
+    expect(draft).toHaveBeenCalledTimes(1)
+    expect(store.messages.at(-1)).toMatchObject({ role: 'assistant' })
+  })
+
   it('replies after unreadable state recovery without forcing a relationship block', async () => {
     vi.useFakeTimers({ now: origin })
     const directory = mkdtempSync(join(tmpdir(), 'autochat-corrupt-state-'))

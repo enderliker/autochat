@@ -102,7 +102,11 @@ describe('conversation pacing and language', () => {
     expect(buildPrompt('opening', defaults, newState(), [], origin).system).toContain('use English')
     expect(buildPrompt('opening', { ...defaults, language: 'es' }, newState(), [], origin).system).toContain('use Spanish')
     expect(chatLanguage('¡Hola!', 'en')).toBe('es')
+    expect(chatLanguage('Mañana quiero hablar contigo, pero estoy ocupada.', 'en')).toBe('es')
+    expect(chatLanguage('I need a little more time, but I can do it today.', 'es')).toBe('en')
     expect(chatLanguage('Thanks!', 'es')).toBe('en')
+    expect(buildPrompt('reply', { ...defaults, replyStyle: 'concise' }, newState(), [], origin).system).toContain('Prefer a short, direct answer')
+    expect(buildPrompt('reply', { ...defaults, replyStyle: 'expressive' }, newState(), [], origin).system).toContain('Allow a little more color and context')
   })
 })
 
@@ -196,6 +200,8 @@ describe('almacenamiento', () => {
       const state = newState()
       state.contactOnHold = true
       state.greetingPending = false
+      state.relationship.trust = 8
+      state.engagement = -3
       const blockedTopic = { id: 'topic', text: 'piano', sourceMessageIds: ['one'] }
       state.blockedTopics = [blockedTopic, { id: 'bad-topic', text: null as unknown as string, sourceMessageIds: [] }]
       const { pendingIds: _missing, ...incomplete } = state
@@ -207,6 +213,8 @@ describe('almacenamiento', () => {
       expect(recovered.state.blockedTopics).toEqual([blockedTopic])
       expect(recovered.state.contactOnHold).toBe(true)
       expect(recovered.state.greetingPending).toBe(false)
+      expect(recovered.state.relationship.trust).toBe(1)
+      expect(recovered.state.engagement).toBe(0)
       expect(recovered.state.pendingIds).toEqual(['one'])
       expect(readFileSync(journal, 'utf8')).toContain('"two"')
       const backups = readdirSync(directory).filter(file => file.includes('.corrupt-'))
@@ -237,6 +245,15 @@ describe('almacenamiento', () => {
       expect(migrated.settings).toMatchObject({ schemaVersion: 2, language: 'en', name: 'Ada', model: '', credentials: {} })
       expect(readFileSync(join(directory, 'settings.json'), 'utf8')).not.toContain('"secret"')
       expect(new Store(directory).state).toEqual(migrated.state)
+    } finally { rmSync(directory, { recursive: true, force: true }) }
+  })
+
+  it('normalizes malformed persisted conversation preferences to safe defaults', () => {
+    const directory = mkdtempSync(join(tmpdir(), 'autochat-preferences-'))
+    try {
+      writeFileSync(join(directory, 'settings.json'), JSON.stringify({ ...defaults, proactive: 'yes', simulateTyping: null, replyStyle: 'unexpected' }))
+      const store = new Store(directory)
+      expect(store.settings).toMatchObject({ proactive: true, simulateTyping: true, replyStyle: 'natural' })
     } finally { rmSync(directory, { recursive: true, force: true }) }
   })
 

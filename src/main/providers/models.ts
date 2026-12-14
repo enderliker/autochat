@@ -1,6 +1,7 @@
 import { isModelId } from '../../shared/providerUrl'
 import type { ModelListResult, Preferences } from '../../shared/types'
 import { apiEndpoint } from './config'
+import { readJsonBounded } from './http'
 import { protocols } from './protocols'
 
 type ModelPage = { data?: { id?: unknown }[]; has_more?: boolean; last_id?: string }
@@ -26,7 +27,7 @@ export async function listModels(config: Pick<Preferences, 'provider' | 'baseUrl
         if (models.size) break
         return { ok: false, code: [401, 403].includes(response.status) ? 'keyRejected' : response.status === 429 ? 'rateLimited' : 'modelsUnavailable' }
       }
-      const payload = await response.json() as ModelPage
+      const payload = await readJsonBounded<ModelPage>(response, 1024 * 1024)
       if (!Array.isArray(payload?.data)) break
       for (const model of payload.data.slice(0, 1000)) if (isModelId(model?.id) && !model.id.includes(key)) models.add(model.id)
       const cursor = payload.last_id

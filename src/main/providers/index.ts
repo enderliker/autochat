@@ -2,6 +2,7 @@ import type { ConnectionResult, Preferences } from '../../shared/types'
 import { parseDraft, type Draft } from '../parser'
 import type { Prompt } from '../prompts'
 import { apiEndpoint } from './config'
+import { readJsonBounded } from './http'
 import { protocols, type Turn } from './protocols'
 
 export interface Provider {
@@ -35,7 +36,13 @@ export function createProvider(config: Config, key: string, log: Log, developmen
         await response.body?.cancel()
         throw new ProviderError(`http_${response.status}`)
       }
-      const { text, tokens } = protocol.read(await response.json())
+      let payload: unknown
+      try { payload = await readJsonBounded(response, 2 * 1024 * 1024) }
+      catch (error) {
+        if (error instanceof Error && error.message === 'response_too_large') throw new ProviderError('response_too_large')
+        throw error
+      }
+      const { text, tokens } = protocol.read(payload as Parameters<typeof protocol.read>[0])
       if (!text.trim()) throw new ProviderError('empty_response')
       log(operation, 'ok', tokens)
       return text

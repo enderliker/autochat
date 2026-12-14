@@ -13,6 +13,7 @@ export const MINUTE = 60_000
 
 export type Gender = 'ella' | 'él' | 'elle'
 export type EmotionalMode = 'realistic' | 'soft' | 'off'
+export type ReplyStyle = 'concise' | 'natural' | 'expressive'
 export type Phase = 'warm' | 'cool' | 'distant' | 'blocked'
 export type Kind = 'user' | 'reply' | 'opening' | 'initiative' | 'nudge' | 'followup' | 'withdrawal' | 'thread' | 'thread-followup'
 export type Message = {
@@ -37,6 +38,8 @@ export type Preferences = {
   model: string
   pace: number
   proactive: boolean
+  simulateTyping: boolean
+  replyStyle: ReplyStyle
   emotion: EmotionalMode
   notifications: boolean
   sound: boolean

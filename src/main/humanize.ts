@@ -8,9 +8,20 @@ export function typingDelay(text: string, phase: Phase, random: () => number): n
   return clamp(writing + hesitation, 1000, 18_000)
 }
 
+const languageWords = {
+  es: new Set('hola gracias tengo puedes puedo quiero quiero necesito buenas estoy esta estan como que tambien claro manana ayer hoy donde cuando porque pero para con muy mucho una verdad jaja'.split(' ')),
+  en: new Set('hello thanks thank hey what please you the im ive want need can could would this that with because but today tomorrow how where are is do dont not really lol'.split(' ')),
+}
+
 export function chatLanguage(text: string, fallback: Language): Language {
-  if (/[¿¡ñ]/iu.test(text) || /\b(?:hola|gracias|tengo|puedes|quiero|buenas|estoy|cómo|qué|también|claro)\b/iu.test(text)) return 'es'
-  if (/\b(?:hello|thanks|thank|hey|what|please|you|the|i'm|i’ve)\b/iu.test(text)) return 'en'
+  const normalized = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const words = normalized.match(/[\p{L}]+/gu) ?? []
+  const score = (language: Language) => words.filter(word => languageWords[language].has(word)).length
+    + (language === 'es' && /[¿¡]/u.test(text) ? 2 : 0)
+  const spanish = score('es')
+  const english = score('en')
+  if (spanish > english) return 'es'
+  if (english > spanish) return 'en'
   return fallback
 }
 

@@ -1,12 +1,12 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { BellOff, Download, LogOut, Pause, Play, Trash2 } from 'lucide-react'
-import type { EmotionalMode, Gender, Preferences, Snapshot } from '../../shared/types'
+import type { EmotionalMode, Gender, Preferences, ReplyStyle, Snapshot } from '../../shared/types'
 import { ConnectionFields, useConnection } from './ConnectionFields'
 import { interpolate, strings, useText } from './i18n'
 import { action, useChat } from './store'
 import { Confirm, formatTime, LanguageSelect } from './ui'
 
-type SwitchKey = 'notifications' | 'sound' | 'autostart' | 'startMinimized' | 'closeToTray' | 'proactive'
+type SwitchKey = 'notifications' | 'sound' | 'autostart' | 'startMinimized' | 'closeToTray' | 'proactive' | 'simulateTyping'
 
 function Switch({ children, checked, change, disabled = false }: { children: ReactNode; checked: boolean; change(value: boolean): void; disabled?: boolean }) {
   return <label className="switch"><span>{children}</span><input type="checkbox" checked={checked} disabled={disabled} onChange={event => change(event.target.checked)} /></label>
@@ -48,6 +48,8 @@ export function SettingsView({ snapshot }: { snapshot: Snapshot }) {
           <label className="field">{text.traits}<textarea rows={2} value={preset ? text[preset] : values.character} maxLength={160} required onChange={event => update('character', event.target.value)} /></label>
           <label className="field pace">{text.pace} <output>{values.pace} {text.paceUnit}</output><input aria-label={text.pace} type="range" min="3" max="8" value={values.pace} onChange={event => update('pace', Number(event.target.value))} />
             <span className="help">{text.paceHelp}</span></label>
+          <label className="field">{text.replyStyle}<select value={values.replyStyle} onChange={event => update('replyStyle', event.target.value as ReplyStyle)}>
+            <option value="concise">{text.conciseStyle}</option><option value="natural">{text.naturalStyle}</option><option value="expressive">{text.expressiveStyle}</option></select></label>
           <label className="field">{text.emotion}<select value={values.emotion} onChange={event => update('emotion', event.target.value as EmotionalMode)}>
             <option value="realistic">{text.realistic}</option><option value="soft">{text.soft}</option><option value="off">{text.off}</option></select></label>
         </section>
@@ -65,6 +67,8 @@ export function SettingsView({ snapshot }: { snapshot: Snapshot }) {
         <section><h2>{text.availability}</h2><p>{text.availabilityCopy}</p>
           {switches('proactive')}
           <p className="help">{text.proactiveHelp}</p>
+          {switches('simulateTyping')}
+          <p className="help">{text.simulateTypingHelp}</p>
           <button type="button" className="secondary" onClick={() => void action(() => window.autochat.pause(!paused))}>
             {paused ? <Play size={16} /> : <Pause size={16} />}{paused ? text.resume : text.pause}</button>
           <div className="availability"><BellOff size={16} /><span>{muteUntil ? interpolate(text.mutedUntil, { time: formatTime(muteUntil, settings.language) }) : text.mute}</span></div>

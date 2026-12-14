@@ -34,9 +34,11 @@ describe('credenciales', () => {
     expect(settingsPatch(defaults, { apiKey: 'fake-key', model: 'fixture-model' }, false, true)).toEqual({ settings: { ...defaults, model: 'fixture-model' }, key: 'fake-key' })
   })
 
-  it('persists proactive messaging preference independently of provider setup', () => {
-    expect(settingsPatch(defaults, { proactive: false }, false).settings.proactive).toBe(false)
-    expect(settingsPatch({ ...defaults, proactive: false }, { proactive: true }, false).settings.proactive).toBe(true)
+  it('persists conversational preferences independently of provider setup', () => {
+    const updated = settingsPatch(defaults, { proactive: false, simulateTyping: false, replyStyle: 'expressive' }, false).settings
+    expect(updated).toMatchObject({ proactive: false, simulateTyping: false, replyStyle: 'expressive' })
+    expect(settingsPatch(updated, { proactive: true, simulateTyping: true, replyStyle: 'concise' }, false).settings)
+      .toMatchObject({ proactive: true, simulateTyping: true, replyStyle: 'concise' })
   })
 
   it('persists language changes independently of provider setup', () => {
