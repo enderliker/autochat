@@ -154,7 +154,7 @@ function supportedSettings(settings: StoredSettings, development: boolean): Stor
   const provider = isProvider(settings.provider) ? settings.provider : defaults.provider
   const credentials: StoredSettings['credentials'] = {}
   for (const [id, value] of Object.entries(settings.credentials ?? {})) {
-    if (!isProvider(id) || value?.mode !== 'encrypted' || typeof value.data !== 'string' || !value.data) continue
+    if (!isProvider(id) || id === 'ollama' || value?.mode !== 'encrypted' || typeof value.data !== 'string' || !value.data) continue
     try { credentials[id] = { mode: 'encrypted', data: value.data, baseUrl: normalizeBaseUrl(id, value.baseUrl, development) } } catch { continue }
   }
   let baseUrl = PROVIDERS[provider].baseUrl as string

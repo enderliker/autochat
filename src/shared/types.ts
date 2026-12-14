@@ -2,6 +2,7 @@ export const PROVIDERS = {
   anthropic: { label: 'Anthropic Messages', baseUrl: 'https://api.anthropic.com' },
   'openai-chat': { label: 'OpenAI Chat Completions', baseUrl: 'https://api.openai.com' },
   'openai-responses': { label: 'OpenAI Responses', baseUrl: 'https://api.openai.com' },
+  ollama: { label: 'Ollama', baseUrl: 'http://127.0.0.1:11434' },
 } as const
 export type ProviderId = keyof typeof PROVIDERS
 export type Language = 'en' | 'es'
@@ -94,7 +95,7 @@ export type Snapshot = {
   nextImpulseAt: number | null
   retryMessageId: string | null
 }
-export type ConnectionError = 'testingBusy' | 'invalidEndpoint' | 'invalidConnection' | 'keyRequired' | 'keyRejected' | 'rateLimited' | 'modelRejected' | 'emptyResponse' | 'connectionFailed'
+export type ConnectionError = 'testingBusy' | 'invalidEndpoint' | 'invalidConnection' | 'keyRequired' | 'keyRejected' | 'rateLimited' | 'modelRejected' | 'emptyResponse' | 'connectionFailed' | 'ollamaNotRunning' | 'ollamaModelNotFound' | 'ollamaNoModels' | 'ollamaTimeout'
 export type ConnectionResult = { ok: true; code: 'connected' } | { ok: false; code: ConnectionError }
 export type ModelListInput = Pick<SettingsInput, 'provider' | 'baseUrl' | 'apiKey'>
 export type ModelListResult = { ok: true; models: string[] } | { ok: false; code: ConnectionError | 'modelsUnavailable' }

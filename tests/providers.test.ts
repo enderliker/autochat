@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createProvider } from '../src/main/providers'
 import { apiEndpoint, normalizeBaseUrl } from '../src/main/providers/config'
 import { listModels } from '../src/main/providers/models'
+import { OLLAMA_NUM_CTX, protocols as protocolTable, trimOllamaTurns } from '../src/main/providers/protocols'
 import { readJsonBounded } from '../src/main/providers/http'
 import { defaults, Store } from '../src/main/store'
 import type { Prompt } from '../src/main/prompts'
@@ -18,6 +19,7 @@ const protocols = {
   anthropic: { path: '/v1/messages', wire: { content: [{ type: 'thinking', thinking: 'ignore' }, { type: 'text', text: output }], usage: { input_tokens: 4, output_tokens: 8 } } },
   'openai-chat': { path: '/v1/chat/completions', wire: { choices: [{ message: { content: output } }], usage: { prompt_tokens: 4, completion_tokens: 8 } } },
   'openai-responses': { path: '/v1/responses', wire: { output: [{ type: 'reasoning' }, { type: 'message', content: [{ type: 'output_text', text: output }] }], usage: { input_tokens: 4, output_tokens: 8 } } },
+  ollama: { path: '/api/chat', wire: { message: { content: output }, prompt_eval_count: 4, eval_count: 8 } },
 }
 const ids = Object.keys(protocols) as ProviderId[]
 const prompt: Prompt = { system: `persona ${otherSecret}`, instruction: `respuesta ${secret}`,
@@ -47,7 +49,8 @@ describe('proveedores', () => {
     const [url, request] = fetch.mock.calls[0]
     expect(url).toBe(`${baseUrl}${path}`)
     expect(request?.redirect).toBe('error')
-    expect(request?.headers).toMatchObject(provider === 'anthropic' ? { 'x-api-key': secret, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${secret}` })
+    expect(request?.headers).toMatchObject(provider === 'anthropic' ? { 'x-api-key': secret, 'anthropic-version': '2023-06-01' }
+      : provider === 'ollama' ? { 'content-type': 'application/json' } : { authorization: `Bearer ${secret}` })
     expect(request?.body).not.toContain(secret)
     expect(request?.body).not.toContain(otherSecret)
     expect(log).toHaveBeenCalledWith('generate', 'ok', { input: 4, output: 8 })
@@ -129,5 +132,108 @@ describe('proveedores', () => {
     expect(fetch.mock.calls[0][1]?.headers).toMatchObject({ 'x-api-key': secret, 'anthropic-version': '2023-06-01' })
     expect(fetch.mock.calls[1][1]?.headers).toMatchObject({ authorization: `Bearer ${secret}` })
     expect(fetch.mock.calls[2][0].toString()).toBe('https://gateway.example/v1/models?after_id=first-model')
+  })
+})
+
+describe('ollama', () => {
+  const config = { provider: 'ollama' as const, baseUrl: PROVIDERS.ollama.baseUrl, model: 'llama3.2:latest' }
+
+  it('sends the native chat body without an Authorization header', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ message: { content: output }, prompt_eval_count: 12, eval_count: 34 }))
+    vi.stubGlobal('fetch', fetch)
+    const log = vi.fn()
+    const client = createProvider({ ...config, baseUrl: 'http://127.0.0.1:11434/v1/' }, '', log, false, [secret, otherSecret])
+    expect(await client.draft(prompt, new AbortController().signal)).toMatchObject({ messages: ['hola [clave omitida]'], facts: [{ text: 'recuerdo [clave omitida]' }] })
+    const [url, request] = fetch.mock.calls[0]
+    expect(String(url)).toBe('http://127.0.0.1:11434/api/chat')
+    expect(request?.headers).not.toHaveProperty('authorization')
+    const body = JSON.parse(String(request?.body))
+    expect(body).toMatchObject({ model: 'llama3.2:latest', stream: false, format: 'json', think: false, options: { num_ctx: OLLAMA_NUM_CTX, num_predict: 1024 } })
+    expect(body.messages[0]).toEqual({ role: 'system', content: 'persona [clave omitida]' })
+    expect(body.messages.at(-1)).toEqual({ role: 'user', content: 'respuesta [clave omitida]' })
+    expect(String(request?.body)).not.toContain(secret)
+    expect(log).toHaveBeenCalledWith('generate', 'ok', { input: 12, output: 34 })
+  })
+
+  it('tests the connection without JSON format, history, or a key', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ message: { content: 'Connection successful.' }, prompt_eval_count: 3, eval_count: 4 }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: true, code: 'connected' })
+    const [url, request] = fetch.mock.calls[0]
+    expect(String(url)).toBe('http://127.0.0.1:11434/api/chat')
+    expect(request?.headers).not.toHaveProperty('authorization')
+    const body = JSON.parse(String(request?.body))
+    expect(body.format).toBeUndefined()
+    expect(body.messages).toEqual([{ role: 'user', content: 'Reply with exactly: Connection successful.' }])
+  })
+
+  it('retries once without think when the model rejects it', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(Response.json({ error: 'think is not supported' }, { status: 400 }))
+      .mockResolvedValueOnce(Response.json({ message: { content: output } }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await createProvider(config, '', vi.fn(), false, [secret, otherSecret]).draft(prompt, new AbortController().signal)).toMatchObject({ messages: ['hola [clave omitida]'] })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const first = JSON.parse(String(fetch.mock.calls[0][1]?.body))
+    const second = JSON.parse(String(fetch.mock.calls[1][1]?.body))
+    expect(first.think).toBe(false)
+    expect(second).not.toHaveProperty('think')
+    expect(second.format).toBe('json')
+  })
+
+  it('maps failures to friendly Ollama errors', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(new Response(null, { status: 404 })))
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'ollamaModelNotFound' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError('fetch failed')))
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'ollamaNotRunning' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ message: { content: '  ' } })))
+    expect(await createProvider(config, '', vi.fn(), false).test()).toEqual({ ok: false, code: 'emptyResponse' })
+  })
+
+  it('lists installed models from /api/tags without filtering them by an empty key', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ models: [{ name: 'llama3.2:latest' }, { model: 'qwen3:8b' }, { name: '<invalid>' }] }))
+    vi.stubGlobal('fetch', fetch)
+    expect(await listModels(config, '', false, new AbortController().signal)).toEqual({ ok: true, models: ['llama3.2:latest', 'qwen3:8b'] })
+    const [url, request] = fetch.mock.calls[0]
+    expect(String(url)).toBe('http://127.0.0.1:11434/api/tags')
+    expect(request).toMatchObject({ method: 'GET', redirect: 'error' })
+    expect(request?.headers).not.toHaveProperty('authorization')
+    expect(request?.body).toBeUndefined()
+  })
+
+  it('reports an empty catalog and an unreachable server', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockResolvedValue(Response.json({ models: [] })))
+    expect(await listModels(config, '', false, new AbortController().signal)).toEqual({ ok: false, code: 'ollamaNoModels' })
+    vi.stubGlobal('fetch', vi.fn<typeof globalThis.fetch>().mockRejectedValue(new TypeError('fetch failed')))
+    expect(await listModels(config, '', false, new AbortController().signal)).toEqual({ ok: false, code: 'ollamaNotRunning' })
+  })
+
+  it('trims the oldest history while keeping the system prompt and the latest turns', () => {
+    const turns = Array.from({ length: 60 }, (_, index) => ({ role: index % 2 === 0 ? 'user' as const : 'assistant' as const, content: 'x'.repeat(1600) }))
+    const kept = trimOllamaTurns('sistema', turns, 1024)
+    expect(kept.length).toBeLessThan(turns.length)
+    expect(kept.slice(-2)).toEqual(turns.slice(-2))
+    const body = protocolTable.ollama.body('fixture-model', 'sistema', turns, 1024) as { messages: { role: string }[] }
+    expect(body.messages[0]).toEqual({ role: 'system', content: 'sistema' })
+    expect(body.messages.length).toBeLessThan(turns.length + 1)
+    expect(trimOllamaTurns(undefined, turns.slice(0, 2), 1024)).toEqual(turns.slice(0, 2))
+  })
+
+  it('allows plaintext only on loopback for Ollama, in packaged builds too, and normalizes pasted paths', () => {
+    expect(normalizeBaseUrl('ollama', 'http://127.0.0.1:11434', false)).toBe('http://127.0.0.1:11434')
+    expect(normalizeBaseUrl('ollama', 'http://localhost:11434/', false)).toBe('http://127.0.0.1:11434')
+    expect(normalizeBaseUrl('ollama', 'http://[::1]:11434', false)).toBe('http://[::1]:11434')
+    expect(normalizeBaseUrl('ollama', 'https://ollama.example.com/v1/', false)).toBe('https://ollama.example.com')
+    expect(normalizeBaseUrl('ollama', 'https://ollama.example.com/api', false)).toBe('https://ollama.example.com')
+    expect(normalizeBaseUrl('ollama', 'http://127.0.0.1:11434/api/chat', false)).toBe('http://127.0.0.1:11434')
+    expect(apiEndpoint('ollama', 'http://localhost:11434/v1', 'chat', false)).toBe('http://127.0.0.1:11434/api/chat')
+    expect(apiEndpoint('ollama', 'https://proxy.example/ollama', 'tags', false)).toBe('https://proxy.example/ollama/api/tags')
+    for (const url of ['http://192.168.1.10:11434', 'http://localhost.evil.com', 'http://127.0.0.1.nip.io:11434', 'http://0.0.0.0:11434',
+      'https://user:pass@ollama.example.com', 'https://ollama.example.com/api/chat?x=1']) {
+      expect(() => normalizeBaseUrl('ollama', url, false)).toThrow()
+      expect(() => normalizeBaseUrl('ollama', url, true)).toThrow()
+    }
+    expect(() => normalizeBaseUrl('openai-chat', 'http://127.0.0.1:11434', true)).toThrow()
+    expect(() => normalizeBaseUrl('anthropic', 'http://[::1]:11434', false)).toThrow()
   })
 })

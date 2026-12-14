@@ -8,10 +8,11 @@ vi.mock('../src/renderer/src/i18n', async importOriginal => {
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ChatView } from '../src/renderer/src/ChatView'
+import { ConnectionFields, useConnection } from '../src/renderer/src/ConnectionFields'
 import { strings } from '../src/renderer/src/i18n'
 import { useChat } from '../src/renderer/src/store'
 import { defaults } from '../src/main/store'
-import type { Snapshot } from '../src/shared/types'
+import { PROVIDERS, type SettingsView, type Snapshot } from '../src/shared/types'
 
 function snapshot(language: 'en' | 'es' = 'en'): Snapshot {
   return {
@@ -19,6 +20,10 @@ function snapshot(language: 'en' | 'es' = 'en'): Snapshot {
     relationship: { phase: 'warm', block: { active: false }, events: [], grievances: [], memory: { facts: [], episodes: [] }, blockedTopics: [], threads: [] },
     typing: false, offline: false, connected: true, paused: false, muteUntil: null, nextImpulseAt: null, retryMessageId: null,
   }
+}
+
+function Connection({ settings }: { settings: SettingsView }) {
+  return <ConnectionFields connection={useConnection(settings)} />
 }
 
 describe('renderer essentials', () => {
@@ -43,5 +48,19 @@ describe('renderer essentials', () => {
     expect(markup).toContain('&lt;b&gt;hello&lt;/b&gt;')
     expect(markup).not.toContain('<b>hello</b>')
     expect(markup).toContain('role="log"')
+  })
+
+  it('hides the API key field for Ollama and keeps it for key-based providers', () => {
+    const settings = snapshot().settings
+    const ollama = renderToStaticMarkup(<Connection settings={{ ...settings, provider: 'ollama', baseUrl: PROVIDERS.ollama.baseUrl }} />)
+    expect(ollama).toContain('Ollama')
+    expect(ollama).not.toContain('API key<input')
+    expect(ollama).not.toContain('Enter an API key')
+    expect(ollama).not.toContain('type="password"')
+    expect(ollama).toContain('Ollama runs locally')
+    expect(ollama).not.toContain('HTTP on localhost')
+    const openai = renderToStaticMarkup(<Connection settings={{ ...settings, provider: 'openai-chat', baseUrl: PROVIDERS['openai-chat'].baseUrl }} />)
+    expect(openai).toContain('API key')
+    expect(openai).toContain('type="password"')
   })
 })
