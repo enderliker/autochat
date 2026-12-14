@@ -1,12 +1,22 @@
 import { useEffect } from 'react'
 import { BookOpen, MessagesSquare, Pause, Play, Settings2, X } from 'lucide-react'
 import { ChatView } from './ChatView'
+import type { Snapshot } from '../../shared/types'
 import { strings, useText } from './i18n'
 import { Onboarding } from './Onboarding'
 import { RelationshipPanel } from './RelationshipPanel'
 import { SettingsView } from './SettingsView'
 import { action, useChat } from './store'
 import { monogram } from './ui'
+
+type StatusText = typeof strings.en
+
+export function presenceStatus(text: StatusText, state: Pick<Snapshot, 'paused' | 'connected' | 'offline' | 'interrupted'>, typing: boolean, view: string): string {
+  return state.paused ? text.paused
+    : !state.connected ? text.notConnected
+    : state.offline ? (state.interrupted ? text[state.interrupted] : text.offline)
+    : typing && view === 'chat' ? text.typing : text.aiPersona
+}
 
 const navigation = [
   { id: 'chat', icon: MessagesSquare }, { id: 'relationship', icon: BookOpen }, { id: 'settings', icon: Settings2 },
@@ -35,8 +45,8 @@ export function App() {
   }, [onboarded, setView, view])
 
   if (!snapshot) return <div className="loading"><strong className="wordmark">AutoChat</strong><span role="status">{error || text.openingChat}</span></div>
-  const { settings, paused, offline, typing, connected } = snapshot
-  const status = paused ? text.paused : !connected ? text.notConnected : offline ? text.offline : typing && view === 'chat' ? text.typing : text.aiPersona
+  const { settings, paused, offline, interrupted, typing, connected } = snapshot
+  const status = presenceStatus(text, { paused, connected, offline, interrupted }, typing, view)
   return <div className={onboarded ? 'app-shell desktop-shell' : 'app-shell'}>
     {!onboarded ? <Onboarding settings={settings} /> : <>
       <aside className="sidebar">

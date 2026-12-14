@@ -20,6 +20,7 @@ export function readSecret(secret: SavedSecret | undefined): string | undefined 
 }
 
 export function activeCredential(settings: StoredSettings): Credential | undefined {
+  if (settings.provider === 'ollama') return undefined
   const credential = settings.credentials[settings.provider]
   return credential?.baseUrl === settings.baseUrl ? credential : undefined
 }
@@ -28,7 +29,7 @@ export function publicSettings(settings: StoredSettings, development: boolean): 
   const { credentials, schemaVersion: _version, ...safe } = settings
   const keyStorage: SettingsView['keyStorage'] = {}
   for (const [provider, credential] of Object.entries(credentials)) {
-    if (isProvider(provider)) keyStorage[provider] = { baseUrl: credential.baseUrl, status: readSecret(credential) ? credential.mode : 'unavailable' }
+    if (isProvider(provider) && provider !== 'ollama') keyStorage[provider] = { baseUrl: credential.baseUrl, status: readSecret(credential) ? credential.mode : 'unavailable' }
   }
   return { ...safe, keyStorage, allowLocalEndpoint: development }
 }
@@ -39,6 +40,7 @@ export function resolveConnection(current: StoredSettings, input: ModelListInput
   if (!isProvider(provider)) throw appError('invalidProvider')
   const fallback = provider === current.provider ? current.baseUrl : PROVIDERS[provider].baseUrl
   const baseUrl = normalizeBaseUrl(provider, input.baseUrl === undefined ? fallback : input.baseUrl, development)
+  if (provider === 'ollama') return { provider, baseUrl, supplied: '', key: '' }
   const supplied = typeof input.apiKey === 'string' ? input.apiKey.trim() : ''
   if (supplied && (supplied.length > 2000 || !/^[!-~]+$/u.test(supplied))) throw appError('invalidKey')
   const credential = current.credentials[provider]
@@ -70,7 +72,7 @@ export function settingsPatch(current: StoredSettings, input: SettingsInput, dev
   }
   const connectionChanged = supplied || !current.onboarded || next.provider !== current.provider || next.baseUrl !== current.baseUrl || next.model !== current.model
   if ((testing || (next.onboarded && connectionChanged)) && !next.model) throw appError('invalidModel')
-  if (!testing && next.onboarded && connectionChanged && !key) throw appError('keyRequired')
-  if (supplied && !testing) next.credentials = { ...next.credentials, [next.provider]: { ...saveSecret(supplied), baseUrl: next.baseUrl } }
-  return { settings: next, key }
+  if (!testing && next.onboarded && connectionChanged && !key && next.provider !== 'ollama') throw appError('keyRequired')
+  if (supplied && !testing && next.provider !== 'ollama') next.credentials = { ...next.credentials, [next.provider]: { ...saveSecret(supplied), baseUrl: next.baseUrl } }
+  return { settings: next, key: key || undefined }
 }

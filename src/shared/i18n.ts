@@ -2,8 +2,8 @@ import type { Language } from './types'
 
 export const errors = {
   en: {
-    invalidProvider: 'Choose OpenAI or Anthropic.',
-    invalidEndpoint: 'Enter an HTTPS base URL without credentials, query parameters, or an operation path.',
+    invalidProvider: 'Choose OpenAI, Anthropic, or Ollama.',
+    invalidEndpoint: 'Enter an HTTPS base URL without credentials, query parameters, or an operation path. For Ollama, http://127.0.0.1:11434 is also accepted.',
     invalidFields: 'Check the name and personality fields.',
     invalidModel: 'Enter a valid model ID.',
     invalidKey: 'Enter a valid API key.',
@@ -14,8 +14,8 @@ export const errors = {
     failed: 'Could not complete this action. Try again.',
   },
   es: {
-    invalidProvider: 'Elige OpenAI o Anthropic.',
-    invalidEndpoint: 'Introduce una URL base HTTPS sin credenciales, parámetros ni la ruta de una operación.',
+    invalidProvider: 'Elige OpenAI, Anthropic u Ollama.',
+    invalidEndpoint: 'Introduce una URL base HTTPS sin credenciales, parámetros ni la ruta de una operación. Para Ollama, también se acepta http://127.0.0.1:11434.',
     invalidFields: 'Revisa el nombre y los rasgos de personalidad.',
     invalidModel: 'Introduce un identificador de modelo válido.',
     invalidKey: 'Introduce una clave de API válida.',

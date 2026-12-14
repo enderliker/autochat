@@ -9,6 +9,7 @@ export function isProvider(value: unknown): value is ProviderId {
 
 export function apiEndpoint(provider: ProviderId, baseUrl: string, resource: string, development: boolean): string {
   const base = normalizeBaseUrl(provider, baseUrl, development)
+  if (provider === 'ollama') return `${base}/api/${resource}`
   const version = provider === 'anthropic' || new URL(base).pathname === '/' ? '/v1' : ''
   return `${base}${version}/${resource}`
 }

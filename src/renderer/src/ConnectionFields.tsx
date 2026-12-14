@@ -3,6 +3,24 @@ import { normalizeBaseUrl } from '../../shared/providerUrl'
 import { PROVIDERS, type ConnectionResult, type ModelListResult, type ProviderId, type SettingsView } from '../../shared/types'
 import { useText } from './i18n'
 
+export type RememberedEndpoints = Map<ProviderId, string>
+
+const rememberedEndpoints: RememberedEndpoints = new Map()
+
+export function baseUrlFor(provider: ProviderId, remembered: RememberedEndpoints, keyStorage: SettingsView['keyStorage']): string {
+  return remembered.get(provider) ?? keyStorage[provider]?.baseUrl ?? PROVIDERS[provider].baseUrl
+}
+
+export function nextConnectionFields(
+  current: { provider: ProviderId; baseUrl: string; model: string },
+  saved: Pick<SettingsView, 'provider' | 'baseUrl' | 'model'>,
+  next: ProviderId, remembered: RememberedEndpoints, keyStorage: SettingsView['keyStorage'],
+) {
+  remembered.set(current.provider, current.baseUrl)
+  if (next === saved.provider) return { provider: next, baseUrl: saved.baseUrl, model: saved.model }
+  return { provider: next, baseUrl: baseUrlFor(next, remembered, keyStorage), model: '' }
+}
+
 export function useConnection(settings: SettingsView) {
   const [config, setConfig] = useState({ provider: settings.provider, baseUrl: settings.baseUrl, model: settings.model })
   const [apiKey, setKey] = useState('')
@@ -14,7 +32,8 @@ export function useConnection(settings: SettingsView) {
   const stored = settings.keyStorage[config.provider]
   const keyStatus = stored?.baseUrl === base ? stored.status : undefined
   const enteredKey = apiKey.trim()
-  const canList = !keyEditing && Boolean(base && (enteredKey ? /^[!-~]{1,2000}$/u.test(enteredKey) : keyStatus === 'encrypted'))
+  const ollama = config.provider === 'ollama'
+  const canList = ollama ? Boolean(base) : !keyEditing && Boolean(base && (enteredKey ? /^[!-~]{1,2000}$/u.test(enteredKey) : keyStatus === 'encrypted'))
   const provider = config.provider
 
   useEffect(() => {
@@ -23,31 +42,32 @@ export function useConnection(settings: SettingsView) {
     let current = true
     const timer = window.setTimeout(() => {
       setCatalog('loading')
-      void window.autochat.models({ provider, baseUrl: base, apiKey: enteredKey })
+      void window.autochat.models({ provider, baseUrl: base, apiKey: provider === 'ollama' ? undefined : enteredKey })
         .catch(() => ({ ok: false, code: 'connectionFailed' } as const)).then(result => { if (current) setCatalog(result) })
     }, 300)
     return () => { current = false; window.clearTimeout(timer) }
   }, [base, canList, enteredKey, provider])
 
   function change(next: Partial<typeof config>) {
+    if (next.baseUrl !== undefined) rememberedEndpoints.set(config.provider, next.baseUrl)
     setConfig(previous => ({ ...previous, ...next }))
     setStatus(null)
     if (next.provider !== undefined || next.baseUrl !== undefined) { setCatalog(null); setKey('') }
   }
 
   function select(provider: ProviderId) {
-    change(provider === settings.provider ? { provider, baseUrl: settings.baseUrl, model: settings.model }
-      : { provider, baseUrl: settings.keyStorage[provider]?.baseUrl ?? PROVIDERS[provider].baseUrl, model: '' })
+    change(nextConnectionFields(config, settings, provider, rememberedEndpoints, settings.keyStorage))
   }
 
   return {
     config, apiKey, keyStatus, status, change, select, setStatus, setKeyEditing,
     baseInvalid: Boolean(config.baseUrl.trim()) && !base, catalog: canList ? catalog : null, allowLocalEndpoint: settings.allowLocalEndpoint,
     setKey(value: string) { setKey(value); setStatus(null) },
-    input: { ...config, apiKey },
-    changed: config.provider !== settings.provider || config.baseUrl !== settings.baseUrl || config.model !== settings.model || Boolean(apiKey.trim()),
-    ready: Boolean(config.model.trim() && base && (apiKey.trim() || keyStatus === 'encrypted')),
+    input: ollama ? { ...config } : { ...config, apiKey },
+    changed: config.provider !== settings.provider || config.baseUrl !== settings.baseUrl || config.model !== settings.model || (!ollama && Boolean(apiKey.trim())),
+    ready: ollama ? Boolean(config.model.trim() && base) : Boolean(config.model.trim() && base && (apiKey.trim() || keyStatus === 'encrypted')),
     clear() {
+      rememberedEndpoints.set(config.provider, base || config.baseUrl)
       setConfig(previous => ({ ...previous,
         baseUrl: base || previous.baseUrl,
         model: previous.model.trim(),
@@ -60,17 +80,18 @@ export function useConnection(settings: SettingsView) {
 export function ConnectionFields({ connection }: { connection: ReturnType<typeof useConnection> }) {
   const { config, apiKey, keyStatus, status, change, select, allowLocalEndpoint, baseInvalid, catalog } = connection
   const text = useText()
+  const ollama = config.provider === 'ollama'
   return <>
     <label className="field">{text.provider}<select value={config.provider} onChange={event => select(event.target.value as ProviderId)}>
       {Object.entries(PROVIDERS).map(([value, provider]) => <option key={value} value={value}>{provider.label}</option>)}
     </select></label>
     <label className="field">{text.endpoint}<input type="url" value={config.baseUrl} maxLength={500} aria-invalid={baseInvalid}
       onChange={event => change({ baseUrl: event.target.value })} />
-      <span className={baseInvalid ? 'help invalid' : 'help'}>{baseInvalid ? text.invalidEndpoint : text.endpointHelp}</span>
-      {allowLocalEndpoint && <span className="help">{text.localEndpoint}</span>}</label>
-    <label className="field">{text.apiKey}<input autoComplete="off" value={apiKey} type="password" onFocus={() => connection.setKeyEditing(true)} onBlur={() => connection.setKeyEditing(false)}
-      placeholder={keyStatus === 'encrypted' ? text.savedKey : text.enterKey} onChange={event => connection.setKey(event.target.value)} /></label>
-    {keyStatus === 'unavailable' && <p className="notice error">{text.lockedKey}</p>}
+      <span className={baseInvalid ? 'help invalid' : 'help'}>{baseInvalid ? text.invalidEndpoint : ollama ? text.ollamaEndpointHelp : text.endpointHelp}</span>
+      {!ollama && allowLocalEndpoint && <span className="help">{text.localEndpoint}</span>}</label>
+    {!ollama && <label className="field">{text.apiKey}<input autoComplete="off" value={apiKey} type="password" onFocus={() => connection.setKeyEditing(true)} onBlur={() => connection.setKeyEditing(false)}
+      placeholder={keyStatus === 'encrypted' ? text.savedKey : text.enterKey} onChange={event => connection.setKey(event.target.value)} /></label>}
+    {!ollama && keyStatus === 'unavailable' && <p className="notice error">{text.lockedKey}</p>}
     <ModelPicker value={config.model} catalog={catalog} onChange={model => change({ model })} />
     {status && <p role="status" className={status.ok ? 'notice' : 'notice error'}>{text[status.code]}</p>}
   </>

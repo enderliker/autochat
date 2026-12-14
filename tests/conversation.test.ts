@@ -11,10 +11,10 @@ import { Store } from '../src/main/store'
 const origin = new Date(2026, 7, 1, 15).valueOf()
 const cleanup: (() => void)[] = []
 
-function fixture(available = true, output = '{"messages":["hola, qué bueno leerte"],"memory_add":["Toca el piano"]}') {
+function fixture(available = true, output = '{"messages":["hola, qué bueno leerte"],"memory_add":["Toca el piano"]}', failure: unknown = new Error('offline fixture')) {
   vi.useFakeTimers({ now: origin })
   const draft = vi.fn(async (_prompt: Prompt) => {
-    if (!available) throw new Error('offline fixture')
+    if (!available) throw failure
     return parseDraft(output)
   })
   const directory = mkdtempSync(join(tmpdir(), 'autochat-conversation-'))
@@ -88,6 +88,30 @@ describe('flujo completo con reloj y proveedor simulados', () => {
     expect(draft).toHaveBeenCalledTimes(1)
     expect(store.state.relationship.block.active).toBe(false)
     expect(engine.offline).toBe(true)
+  })
+
+  it('expone el motivo de Ollama al interrumpirse la conexión y lo limpia al responder', async () => {
+    const failure = Object.assign(new Error('fetch failed'), { reason: 'ollamaNotRunning' })
+    const { engine, store, draft } = fixture(false, undefined, failure)
+    engine.start()
+    engine.send('hola')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(engine.offline).toBe(true)
+    expect(engine.interrupted).toBe('ollamaNotRunning')
+    draft.mockImplementation(async () => parseDraft('{"messages":["aquí estoy"]}'))
+    await vi.advanceTimersByTimeAsync(3 * MINUTE)
+    expect(engine.interrupted).toBeNull()
+    expect(engine.offline).toBe(false)
+    expect(store.messages.filter(message => message.role === 'assistant')).toHaveLength(1)
+  })
+
+  it('no inventa un motivo para otros proveedores', async () => {
+    const { engine } = fixture(false)
+    engine.start()
+    engine.send('hola')
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(engine.offline).toBe(true)
+    expect(engine.interrupted).toBeNull()
   })
 
   it('acota la línea fría a una consulta diaria tras las primeras doce horas', async () => {

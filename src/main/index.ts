@@ -66,10 +66,11 @@ function start(): void {
   function knownSecrets() { return Object.values(store.settings.credentials).flatMap(value => readSecret(value) ?? []) }
 
   function reconnect() {
-    const key = readSecret(activeCredential(store.settings))
+    const ollama = store.settings.provider === 'ollama'
+    const key = ollama ? '' : readSecret(activeCredential(store.settings))
     client = undefined
-    if (key && store.settings.model) {
-      try { client = createProvider(store.settings, key, log, development, knownSecrets()) }
+    if ((ollama || key) && store.settings.model) {
+      try { client = createProvider(store.settings, key ?? '', log, development, knownSecrets()) }
       catch { log('runtime', 'provider_config') }
     }
   }
@@ -78,7 +79,7 @@ function start(): void {
   function snapshot(): Snapshot {
     const state = store.state
     return { settings: publicSettings(store.settings, development), messages: store.messages,
-      typing: engine.typing, offline: engine.offline, connected: Boolean(client), paused: state.paused, muteUntil: state.muteUntil,
+      typing: engine.typing, offline: engine.offline, interrupted: engine.interrupted, connected: Boolean(client), paused: state.paused, muteUntil: state.muteUntil,
       nextImpulseAt: state.paused || state.contactOnHold || state.relationship.block.active ? null : state.nextImpulseAt,
       retryMessageId: state.pending?.failed ? state.pendingIds.at(-1) ?? null : null,
       relationship: { phase: phase(state.relationship), events: state.relationship.events, memory: state.memory,
@@ -169,8 +170,8 @@ function start(): void {
       try {
         testing = true
         const { settings, key } = settingsPatch(store.settings, input, development, true)
-        if (!key) return { ok: false, code: 'keyRequired' }
-        return await createProvider(settings, key, log, development, knownSecrets()).test()
+        if (!key && settings.provider !== 'ollama') return { ok: false, code: 'keyRequired' }
+        return await createProvider(settings, key ?? '', log, development, knownSecrets()).test()
       } catch (error) { return { ok: false, code: error instanceof Error && error.message === 'autochat:invalidEndpoint' ? 'invalidEndpoint' : 'invalidConnection' } }
       finally { testing = false }
     },
@@ -180,8 +181,8 @@ function start(): void {
       modelLookup = lookup
       try {
         const { provider, baseUrl, key } = resolveConnection(store.settings, input, development)
-        if (!key) return { ok: false, code: 'keyRequired' }
-        const result = await listModels({ provider, baseUrl }, key, development, lookup.signal)
+        if (!key && provider !== 'ollama') return { ok: false, code: 'keyRequired' }
+        const result = await listModels({ provider, baseUrl }, key ?? '', development, lookup.signal)
         if (!lookup.signal.aborted) log('models', result.ok ? 'ok' : result.code)
         return result
       } catch (error) { return { ok: false, code: error instanceof Error && error.message === 'autochat:invalidEndpoint' ? 'invalidEndpoint' : 'invalidConnection' } }
